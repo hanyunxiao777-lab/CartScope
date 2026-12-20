@@ -94,17 +94,19 @@ flowchart LR
 
 **数据去向由配置决定。** 默认使用本机 SQLite。调用远程模型时，问题、字段、筛选条件和汇总摘要等会发送给服务商。Python 计算需要单独授权。请先检查数据范围。
 
-## 开发与文档
+## 文档导航
 
-| 模块 | 技术与入口 |
+| 你想了解什么 | 推荐阅读 |
 | --- | --- |
-| 工作台 | [Vue 前端](src/frontend/) · [FastAPI 接口](src/backend/api.py) |
-| Agent | [执行控制](src/backend/agents/harness.py) · [上下文管理](src/backend/agents/context.py) · [LangGraph 断点](src/backend/agents/checkpoint.py) |
-| 数据处理 | [Pandas 表格变换](src/backend/datasets/) · [SQL 分析](src/backend/analysis/) |
-| 机器学习 | [训练与回测](src/backend/ml/) · [特征与模型选择](src/backend/modeling/) |
-| 报告 | [证据核验与图表设计](src/backend/reports/) |
+| 如何导入订单，区分销售额、取消金额和净销售额？ | [订单分析指南](docs/retail.md) |
+| 如何连接模型，在哪里查看本地文件？ | [模型与存储配置](docs/configuration.md) |
+| 报告里的数字是怎么算出来的？ | [查看和核对报告](docs/retail.md#查看和核对报告) |
+| Agent 如何规划任务、管理上下文和修正 SQL？ | [Agent 运行原理](docs/reference/agent.md) |
+| 复购预测如何选择特征、比较模型和回测？ | [机器学习流程](docs/reference/modeling.md) |
+| 一次分析请求经过哪些后端模块？ | [系统架构与接口](docs/reference/architecture.md) |
+| 如何用真实订单复现测试结果？ | [全链路测试说明](docs/verification.md) |
 
-[阅读文档](docs/README.md) · [查看项目结构](docs/structure.md) · [运行测试](docs/verification.md) · [参与开发](CONTRIBUTING.md)
+[全部文档](docs/README.md) · [项目结构](docs/structure.md) · [数据库迁移](docs/reference/storage.md)
 
 ## 许可与署名
 
