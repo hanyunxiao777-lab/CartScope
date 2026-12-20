@@ -27,7 +27,9 @@
 
 ## 启动与导入
 
-在项目根目录运行 `start.cmd` 或 `python run.py`。后端内部使用相对导入，外部脚本统一使用 `from src.backend.sdk import CartScope`。命令行入口为 `python -m src.backend.uci` 和 `python -m src.backend.ml`，追加 `--help` 可查看参数。安装 `tests/requirements-dev.txt` 后用 `python -m pytest -q tests` 执行 UCI 全量回归。首次会下载数据，见[测试说明](verification.md)。
+双击 `start.cmd` 使用项目内的 `.venv`，或在自己的 Python 环境中运行 `python run.py --open-browser`。安装与下载命令见[快速开始](../README.md#快速开始)。
+
+后端内部使用相对导入，外部脚本统一使用 `from src.backend.sdk import CartScope`。命令行入口为 `python -m src.backend.uci` 和 `python -m src.backend.ml`，追加 `--help` 可查看参数。安装 `tests/requirements-dev.txt` 后用 `python -m pytest -q tests` 执行 UCI 全量回归。首次会下载数据，见[测试说明](verification.md)。
 
 配置读取根目录的 `config.ini`，默认工作数据保存在 `.datapilot/`。前端静态资源由 API 从 `src/frontend/` 加载，浏览器仍访问 `/assets/`。Vue 由 npm 安装到 `src/frontend/node_modules/`。历史文档的哈希和行号对应当时的源码。
 

@@ -29,61 +29,120 @@ CartScope 是一个可以在本机运行的电商数据分析助手。导入订�
 
 ## 快速开始
 
-准备一台 Windows x64 电脑，安装 Python 3.12 和 Node.js 22 或 24（含 npm）。首次启动需要联网安装依赖。默认使用本机 SQLite，无需另装数据库。
+准备 Windows x64、Python 3.12 和 Node.js 22 或 24（含 npm）。默认使用 SQLite，查看经营概览无需模型密钥。
 
-### 1. 获取源码
+[下载源码 ZIP](https://github.com/hanyunxiao777-lab/CartScope/archive/refs/heads/main.zip) 并解压，或用 Git 获取源码。
 
-[下载 ZIP](https://github.com/hanyunxiao777-lab/CartScope/archive/refs/heads/main.zip) 并解压，打开能看到 `start.cmd` 的目录。使用 Git 也可以在 PowerShell 中运行以下命令。
-
-```powershell
+```sh
 git clone https://github.com/hanyunxiao777-lab/CartScope.git
 cd CartScope
 ```
 
-### 2. 启动工作台
+### 方式一　双击启动
 
-双击 **`start.cmd`**，或在项目目录打开 PowerShell 运行以下命令。
+打开项目根目录，双击 **`start.cmd`**。首次启动会联网安装依赖，生成本地配置并自动打开[工作台](http://127.0.0.1:8765)。以后仍然双击同一个文件即可。
 
-```powershell
-.\start.cmd
+脚本使用项目内的 `.venv`。需要公开订单时，按[下载电商数据](#下载电商数据)中的第一种方式操作。
+
+### 方式二　终端手动启动
+
+以下命令都在项目根目录执行。Python 环境可以放在项目之外。
+
+#### 1. 选择 Python 环境
+
+使用本机 Python 3.12，或先激活自己的虚拟环境。确认终端使用的解释器和版本。
+
+```sh
+python --version
+python -c "import sys; print(sys.executable)"
 ```
 
-脚本会创建虚拟环境、安装依赖，并在缺少配置时生成 `config.ini`。浏览器会自动打开[本地工作台](http://127.0.0.1:8765)。使用期间保持命令窗口开启，按 `Ctrl+C` 停止服务。
+后面的安装、启动和数据下载命令都使用这个环境。重新打开终端后，请先切回同一环境。
 
-<details>
-<summary>手动安装与启动</summary>
+#### 2. 安装依赖
 
-```powershell
-if (!(Test-Path config.ini)) { Copy-Item config.example.ini config.ini }
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-npm.cmd --prefix src/frontend ci --omit=dev --ignore-scripts
-.\.venv\Scripts\python.exe run.py --open-browser
+```sh
+python -m pip install -r requirements.txt
+python -m pip check
+npm --prefix src/frontend ci --omit=dev --ignore-scripts
 ```
 
-</details>
+前两行安装并检查 Python 依赖，最后一行安装 Vue。前端由后端直接提供，无需再开一个终端启动前端服务。
 
-### 3. 载入数据
+#### 3. 配置服务
 
-- **有订单明细**  进入「数据管理」，上传文件，核对字段后发布。在顶部选择已发布的版本，打开「经营概览」。
-- **有普通表格**  在「分析对话」中添加 CSV 或 XLSX 文件，直接围绕表格提问。
-- **手头没有数据**  按下方的[下载步骤](#下载电商数据)导入公开订单。查看经营概览无需模型密钥。
+首次运行时，将 [config.example.ini](config.example.ini) 复制为同目录下的 `config.ini`。在 CMD 中可以执行下面的命令。已有配置请跳过。
 
-### 4. 接入模型进行分析
+```bat
+copy /-Y config.example.ini config.ini
+```
 
-在「运行分析」旁打开模型菜单，选择「添加或管理 API」。填写服务地址（Base URL）、模型 ID 和 API Key，选择支持工具调用的 OpenAI 兼容模型。使用本地模型时，填写本机服务地址即可按服务要求配置密钥。
+| 配置节 | 什么时候需要修改 |
+| --- | --- |
+| `[app]` | 修改运行模式或数据目录 |
+| `[database]` | 默认使用本机 SQLite，接入外部数据库时再调整 |
+| `[llm]`、`[local_llm]` | 设置远程 API 或本地模型，也可以启动后在工作台添加模型 |
 
-选中模型，输入问题，检查授权范围后运行分析。完成后打开「分析报告」查看结果。远程服务会接收问题、字段、筛选条件和汇总摘要等信息，Python 计算需单独授权。详见[模型与存储配置](docs/configuration.md)。
+#### 4. 启动工作台
 
-### 下载电商数据
+```sh
+python run.py --open-browser
+```
 
-首次启动完成后，按 `Ctrl+C` 停止服务。在项目目录的 PowerShell 中运行以下命令，下载、校验并发布 UCI Online Retail II 订单。
+浏览器会打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)。使用期间保持终端开启，按 `Ctrl+C` 停止服务。
+
+### 开始分析
+
+有订单明细时，在「数据管理」上传文件，核对字段和币种后发布，再打开「经营概览」。普通 CSV 或 XLSX 表格可以直接添加到「分析对话」。
+
+需要 Agent 分析时，打开「运行分析」旁的模型菜单，选择「添加或管理 API」，填写服务地址、模型 ID 和服务所需的密钥。请选择支持工具调用的 OpenAI 兼容模型。使用远程服务前请核对数据授权范围，详见[模型与存储配置](docs/configuration.md)。
+
+## 下载电商数据
+
+CartScope 提供 [UCI Online Retail II](https://doi.org/10.24432/C5CG6D) 的下载工具。原始数据包含 1,067,371 行交易记录，首次下载和导入需要几分钟。以下两种方式任选一种。如果工作台正在运行，先在原窗口按 `Ctrl+C` 停止服务。
+
+### 方式一　使用 start.cmd 启动的用户
+
+首次运行 `start.cmd` 后，项目目录中会生成 `.venv`。在项目根目录打开终端，直接调用其中的 Python，无需激活环境。
 
 ```powershell
 .\.venv\Scripts\python.exe -m src.backend.uci --publish
 ```
 
-导入完成后再次运行 `.\start.cmd`，在工作台顶部选中 **UCI Online Retail II**，打开「经营概览」即可看到销售趋势。百万行订单的首次导入需要一些时间，请等命令执行完毕。
+看到 `"state": "published"` 后，重新双击 `start.cmd`。
+
+### 方式二　使用终端手动启动的用户
+
+确认项目根目录已有 `config.ini`。在该目录打开终端，使用安装依赖时的本机 Python 或已激活的虚拟环境。
+
+```sh
+python -m src.backend.uci --publish
+```
+
+看到 `"state": "published"` 后，运行 `python run.py --open-browser`。
+
+两种方式导入的数据相同。打开工作台后，在顶部选择 **UCI Online Retail II · 2009–2011**，进入「经营概览」即可查看结果。
+
+<details>
+<summary>只下载 ZIP，或从本地压缩包导入</summary>
+
+以下命令使用当前终端的 Python。使用 `start.cmd` 时，把开头的 `python` 换成 `.\.venv\Scripts\python.exe`。
+
+仅下载原始文件，不写入数据库。
+
+```sh
+python -m src.backend.uci --download-only .datapilot/uci
+```
+
+从已下载的 ZIP 导入并核对数据。
+
+```sh
+python -m src.backend.uci --archive .datapilot/uci/uci502.zip --publish
+```
+
+</details>
+
+默认数据目录为 `.datapilot/uci/`。已有压缩包会先做完整性检查。清洗和对账结果见 [订单分析指南](docs/retail.md)。
 
 ## Agent 架构
 
