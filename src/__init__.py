@@ -1,1 +1,0 @@
-"""CartScope application sources."""
