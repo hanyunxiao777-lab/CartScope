@@ -67,7 +67,7 @@ def install(db, archive=None, approve=False):
         if event["rows"] % 50000 < 5000:
             print("rows", event["rows"], flush=True)
 
-    v = ingest(db, xlsx, "UCI Online Retail II · 2009–2011", notify)
+    v = ingest(db, xlsx, "UCI Online Retail II · 2009–2011", notify, mapping={"currency": "GBP"})
     assets.save(db, xlsx)
     row = db.get(datasets, v)
     s = row["summary"]
@@ -78,7 +78,8 @@ def install(db, archive=None, approve=False):
             "source_hash",
             "first",
             "last",
-            "amounts_gbp",
+            "amounts",
+            "currency",
             "checks",
             "reconciled",
             "issues",

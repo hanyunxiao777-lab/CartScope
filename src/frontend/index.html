@@ -32,7 +32,7 @@
 <main @dragover.prevent @drop.prevent="pickChat($event.dataTransfer.files)" :class="{split:tab===1}">
 <header>
 <div class="crumb"><button class="mobile" aria-label="打开导航" @click="drawer=true"><glyph name="menu"></glyph></button><strong class="mobile-brand">CartScope</strong><span>工作台</span><span> / </span><b>{{tab===1&&mobilePane==='report'?'分析报告':tabs[tab]}}</b></div>
-<label v-if="versions.length && tab!==4 && !(tab===1&&chatFile)" class="source"><glyph name="db"></glyph><select aria-label="数据版本" :disabled="busy||chatBusy" v-model="v" @change="choose(true)"><option v-for="d in versions" :value="d.id">{{d.name}} · {{d.id.slice(0,6)}}</option></select></label>
+<label v-if="versions.length && tab!==4 && !(tab===1&&chatFile)" class="source"><glyph name="db"></glyph><select aria-label="数据版本" :disabled="busy||chatBusy" v-model="v" @change="choose(true)"><option v-for="d in versions" :value="d.id">{{d.name}} · {{d.currency}} · {{d.id.slice(0,6)}}</option></select></label>
 <input hidden multiple type="file" accept=".xlsx,.csv" ref="file" @change="pickChat($event.target.files);$event.target.value=''">
 </header>
 <div class="container">
@@ -55,7 +55,8 @@
 <blend-panel v-if="blending" :key="sourceSerial" :files="sources" :request="req" @ready="onPrepared" @reset="prepared=null;provenance=null"></blend-panel>
 <button v-if="prepared" class="primary" @click="attachChat(prepared)">在对话中分析合并表</button></template>
 <template v-else>
-<p>首张订单表 · 按表头自动匹配，可手动修改。* 为必填项。金额按英镑处理，不做汇率换算。</p>
+<p>首张订单表 · 按表头自动匹配，可手动修改。* 为必填项。每份文件使用同一币种，不做汇率换算。</p>
+<label>币种（可选） <input v-model.trim="preview.currency" placeholder="自动识别，或填 CNY、USD 等" maxlength="12"></label>
 <p v-if="preview.repeated.length" class="error">重名列无法选择，请先重命名 · {{preview.repeated.join('、')}}</p>
 <div class="map-grid"><label v-for="(_,k) in preview.suggested">{{field(k)}} {{preview.required.includes(k)?'*':'（可选）'}}
 <select :aria-label="field(k)" v-model="mapping[k]" :disabled="busy"><option value="">{{preview.required.includes(k)?'请选择列':'跳过'}}</option><option v-for="h in preview.headers" :value="h">{{h}}</option></select></label></div>
@@ -80,7 +81,7 @@
 <button class="outline" :disabled="!noteTerm||!noteText" @click="notes('save')">确认保存</button></div>
 <div class="hero" v-for="n in knowledgeRows" :key="n.id"><span>{{n.kind}} · {{n.term}}　{{n.content}}</span><div class="actions">
 <button v-if="n.kind==='模板'" @click="fresh(n.content)">打开草稿</button><button @click="notes('remove',n.id)">停用</button></div></div></details>
-<details v-if="info.summary.monthly"><summary>按月对账 · GBP</summary><div class="scroll"><table><thead><tr><th>月份</th><th>工作表</th><th>类型</th><th>行数</th><th>金额</th></tr></thead><tbody><tr v-for="m in info.summary.monthly"><td>{{m.month}}</td><td>{{m.sheet+1}}</td><td>{{m.kind==='sale'?'销售':'取消或退款'}}</td><td>{{m.rows}}</td><td>{{m.amount}}</td></tr></tbody></table></div></details>
+<details v-if="info.summary.monthly"><summary>按月对账 · {{currency}}</summary><div class="scroll"><table><thead><tr><th>月份</th><th>工作表</th><th>类型</th><th>行数</th><th>金额</th></tr></thead><tbody><tr v-for="m in info.summary.monthly"><td>{{m.month}}</td><td>{{m.sheet+1}}</td><td>{{m.kind==='sale'?'销售':'取消或退款'}}</td><td>{{m.rows}}</td><td>{{m.amount}}</td></tr></tbody></table></div></details>
 <div class="segments"><button v-for="(s,i) in ['明细预览','字段映射','质量报告']" :class="{on:inspectTab===i}" @click="inspectTab=i">{{s}}</button></div>
 <div class="scroll" v-if="inspectTab===0">
 <table><thead><tr><th v-for="(_,k) in info.summary.preview[0]">{{field(k)}}</th></tr></thead>
@@ -183,7 +184,7 @@
 <div v-if="panel==='图表'" class="chartwrap">
 <div class="visual-tools">
 <select v-if="displayMetrics.length>1" v-model="metric" @change="chart=chartChoices[0]" aria-label="图表指标"><option v-for="k in displayMetrics" :value="k">{{label(k)}}</option></select>
-<strong v-else>{{metric?label(metric):'首购客户留存'}}{{money(metric)?' · GBP':''}}</strong>
+<strong v-else>{{metric?label(metric):'首购客户留存'}}{{money(metric)?' · '+currency:''}}</strong>
 <div class="charts"><button v-for="k in chartChoices" :class="{active:chart===k}" @click="chart=k">{{k}}</button></div>
 </div>
 <div class="contributions" v-if="metric==='net_sales'&&out.diagnosis.net_change!=null">
@@ -239,7 +240,7 @@
 <p v-else>本次仅提供查询重放记录，请核对业务口径。</p>
 <details v-for="(q,i) in proof.queries" :open="i===proof.source"><summary>只读 SQL {{i+1}}　{{i===proof.source?'· 当前结果':''}}　{{q.count??0}} 行</summary><pre>{{q.sql}}</pre>
 <div class="scroll"><table><tbody><tr v-for="(value,key) in q.params"><td>{{key}}</td><td>{{value}}</td></tr></tbody></table></div>
-<div v-for="(amount,key) in q.reconciliation">同范围交易明细复算 · {{key}}　{{amount}} 英镑</div>
+<div v-for="(amount,key) in q.reconciliation">同范围交易明细复算 · {{key}}　{{amount}} {{currency}}</div>
 <details v-if="q.attempts.length"><summary>执行与纠错记录</summary><pre>{{q.attempts}}</pre></details></details>
 <details><summary>版本与证据标识</summary><pre>{{ {version:proof.version,source:proof.source,member_hash:proof.member_hash} }}</pre></details>
 </template><p v-else>正在读取依据…</p>
@@ -260,7 +261,7 @@
 <template v-if="profile">
 <h3>客户 {{customer}}　·　截至 {{profile.through}}</h3>
 <div class="kpis"><div><small>活跃月份</small><strong>{{profile.active_months.length}}</strong></div><div><small>平均购买间隔</small><strong>{{profile.avg_interval_days==null?'—':formatted(profile.avg_interval_days,1)+' 天'}}</strong></div><div><small>取消订单数</small><strong>{{profile.cancellations}}</strong></div></div>
-<div class="scroll"><table><thead><tr><th>日期</th><th>订单</th><th>商品</th><th>数量</th><th>金额 · GBP</th></tr></thead>
+<div class="scroll"><table><thead><tr><th>日期</th><th>订单</th><th>商品</th><th>数量</th><th>金额 · {{currency}}</th></tr></thead>
 <tbody><tr v-for="r in profile.transactions"><td>{{r.day}}</td><td>{{r.invoice}}</td><td>{{r.sku}}</td><td>{{r.qty}}</td><td>{{r.kind==='cancel'?'−':''}}{{formatted(r.amount/1000000,2)}}</td></tr></tbody></table></div></template></div>
 <div class="actions report-actions"><button v-for="f in ['html','csv']" :disabled="busy||!out.total" @click="download(f,parent)">导出 {{f.toUpperCase()}}</button><small>当前轮次</small></div></article>
 </div></section></section>

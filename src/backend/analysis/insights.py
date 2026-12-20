@@ -98,8 +98,8 @@ def series(values):
         rows.append(
             dict(
                 entity=day,
-                净额英镑=x / SCALE,
-                同星期基准英镑=mid / SCALE if mid is not None else None,
+                净额=x / SCALE,
+                同星期基准=mid / SCALE if mid is not None else None,
                 异常=int(abs(x - mid) > 4.4478 * mad) if mad else None,
             )
         )
@@ -143,9 +143,9 @@ def paired(delta):
         dict(
             entity="两期均有交易的客户",
             样本数=len(x),
-            人均净额差英镑=round(float(x.mean()), 2),
-            下界英镑=round(float(lo), 2),
-            上界英镑=round(float(hi), 2),
+            人均净额差=round(float(x.mean()), 2),
+            下界=round(float(lo), 2),
+            上界=round(float(hi), 2),
         )
     ]
 

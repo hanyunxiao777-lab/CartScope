@@ -115,7 +115,7 @@ def metrics(mask, y):
     return {
         "k": k,
         "hits": h,
-        "gbp": a / SCALE,
+        "amount": a / SCALE,
         "precision": h / k if k else None,
         "recall": h / n if n else None,
         "share": a / total if total else None,

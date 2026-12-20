@@ -106,7 +106,7 @@ def generate(db, run):
                 "<style>body{font:16px system-ui;margin:5%;color:#16364b}td{padding:10px;border-bottom:1px solid #ddd}tr:first-child{background:#def3ef}</style>"
                 f"<h1>{PRODUCT}</h1><p>"
                 + escape(title)
-                + (" · " if plan["operation"]=="insight" else " · GBP · ")
+                + (" · " + escape(source.get("currency", "GBP")) + " · ")
                 + source["version_id"][:12]
                 + "</p>"
                 "<h2>"
@@ -126,7 +126,7 @@ def generate(db, run):
                 ("rest_delta", "其余客户变化"),
             ]:
                 if k in diag:
-                    html += "<p>" + label + " " + escape(diag[k]) + " GBP</p>"
+                    html += "<p>" + label + " " + escape(diag[k]) + " " + escape(source.get("currency", "GBP")) + "</p>"
             target.write_text(
                 html + "<small>结果编号 " + p["result_id"] + "</small>", encoding="utf8"
             )

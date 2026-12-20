@@ -175,8 +175,26 @@ def inspect_file(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+CURRENCY_NAMES = {
+    "人民币": "CNY", "RMB": "CNY", "元": "CNY", "美元": "USD", "美金": "USD",
+    "欧元": "EUR", "€": "EUR", "英镑": "GBP", "£": "GBP", "日元": "JPY",
+    "港币": "HKD", "港元": "HKD", "澳元": "AUD", "加元": "CAD", "韩元": "KRW",
+    "新台币": "TWD", "新加坡元": "SGD", "瑞士法郎": "CHF", "印度卢比": "INR",
+}
+
+
+def currency_code(value):
+    code = string(value).strip().upper()
+    code = CURRENCY_NAMES.get(code, code)
+    if not re.fullmatch("[A-Z]{3}", code):
+        raise ValueError("请填写三字母币种代码，如 CNY、USD、EUR。请勿使用含义不明确的 $ 或 ¥")
+    return code
+
+
 def ingest(db, path, name, notify=lambda *_: None, mapping=None):
-    mapping = mapping or {}
+    mapping = dict(mapping or {})
+    if mapping.get("currency"):
+        mapping["currency"] = currency_code(mapping["currency"])
     if path.suffix.lower() == ".csv":
         from contextlib import contextmanager
 
@@ -193,7 +211,7 @@ def ingest(db, path, name, notify=lambda *_: None, mapping=None):
     source = inspect_file(path)
     if mapping.get("_csv_hash") and path.name == "converted.xlsx":
         source = mapping["_csv_hash"]
-    v = digest([source, "orders-v04", mapping])
+    v = digest([source, "orders-v05", mapping])
     with db.business.begin() as cx:
         found = (
             cx.execute(select(datasets).where(datasets.c.id == v)).mappings().first()
@@ -227,7 +245,16 @@ def ingest(db, path, name, notify=lambda *_: None, mapping=None):
 
 
 def read_book(db, path, v, notify, mapping):
-    book = load_workbook(path, read_only=True, data_only=False, keep_links=False)
+    currency = mapping.get("currency")
+    with path.open("rb") as stream:
+        book = load_workbook(stream, read_only=True, data_only=False, keep_links=False)
+        try:
+            return read_sheets(db, book, v, notify, mapping, currency)
+        finally:
+            book.close()
+
+
+def read_sheets(db, book, v, notify, mapping, currency):
     counts = Counter(
         raw=0, removed=0, isolated=0, sale=0, cancel=0, anonymous=0, within_sheet=0
     )
@@ -244,6 +271,7 @@ def read_book(db, path, v, notify, mapping):
             batch.clear()
             notify("importing", dict(rows=counts["raw"]))
 
+    rows = None
     try:
         orders = {}
         refunded = Counter()
@@ -272,7 +300,7 @@ def read_book(db, path, v, notify, mapping):
             currencies = [
                 i
                 for i, hdr in enumerate(header)
-                if str(hdr).lower() in ("currency", "币种", "货币")
+                if re.sub(r"[\s_]+", "", str(hdr).lower()) in ("currency", "currencycode", "币种", "货币", "货币代码", "币种代码", "结算币种")
             ]
             sheets.append(
                 dict(
@@ -286,11 +314,17 @@ def read_book(db, path, v, notify, mapping):
                     continue
                 counts["raw"] += 1
                 d = {k: string(row[i]) if i < len(row) else "" for k, i in cols.items()}
-                if any(
-                    i >= len(row) or string(row[i]).upper() not in ("GBP", "英镑")
-                    for i in currencies
-                ):
-                    raise ValueError("当前仅支持英镑，请先按币种拆分并换算")
+                for i in currencies:
+                    try:
+                        code = currency_code(row[i] if i < len(row) else "")
+                    except ValueError as exc:
+                        raise ValueError(f"{ws.title} 第 {pos} 行币种无效。{exc}") from exc
+                    if currency and code != currency:
+                        raise ValueError(
+                            f"{ws.title} 第 {pos} 行币种 {code} 与 {currency} 不一致。"
+                            "请核对填写的币种，或按币种拆分文件后分别导入。"
+                        )
+                    currency = code
                 for key in ("customer", "country", "title"):
                     d.setdefault(key, "")
                 if pos <= 21:
@@ -365,7 +399,8 @@ def read_book(db, path, v, notify, mapping):
             previous |= seen
         flush()
     finally:
-        book.close()
+        if rows is not None:
+            rows.close()
     if not expected:
         raise ValueError("未识别到有效交易行")
     c = lines.c
@@ -401,7 +436,7 @@ def read_book(db, path, v, notify, mapping):
     total = amounts["sale"] + amounts["cancel"]
     return dict(
         counts=dict(counts),
-        amounts_gbp={k: str(Decimal(a) / SCALE) for k, a in amounts.items()},
+        amounts={k: str(Decimal(a) / SCALE) for k, a in amounts.items()},
         anonymous_share=amounts["anonymous"] / total,
         issues=dict(bad),
         samples=samples,
@@ -412,7 +447,7 @@ def read_book(db, path, v, notify, mapping):
         conflicts=conflicts,
         checks=len(expected),
         reconciled=True,
-        currency="GBP",
+        currency=currency or "原币",
         refund_events=len(refund_ids),
         monthly=[
             dict(sheet=i, month=m, kind=k, rows=x[0], amount=str(Decimal(x[1]) / SCALE))

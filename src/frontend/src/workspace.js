@@ -19,7 +19,7 @@ const palette={net_sales:'#485df2',gross_sales:'#089d88',cancel_amount:'#e98539'
 function formatted(n, digits=0){
  return n==null?'—':Number(n).toLocaleString('en-GB',{minimumFractionDigits:digits,maximumFractionDigits:digits})
 }
-function metricValue(n,k){return k==='units'?formatted(n):'£'+formatted(n,2)}
+function metricValue(n,k){return k==='units'?formatted(n):formatted(n,2)}
 const Overview={
  props:['version','metrics','request','busy'],
  emits:['ask'],
@@ -72,7 +72,7 @@ const Overview={
   market(m){this.$emit('ask',this.data.start+' 至 '+this.data.end+'，'+m.label+'按月看净销售额')},
  },
  template:`<section class="overview">
- <div class="hero"><div><h1>经营概览</h1><p v-if="data" class="range"><glyph name="cal"/>{{data.start}} 至 {{data.end}}　·　英镑 GBP</p></div>
+ <div class="hero"><div><h1>经营概览</h1><p v-if="data" class="range"><glyph name="cal"/>{{data.start}} 至 {{data.end}}　·　{{$root.currency}}</p></div>
  <div class="segments"><button v-for="(s,i) in ['近 6 个月','近 12 个月','全部时间']" :disabled="pending" :class="{on:months===[6,12,0][i]}" @click="load([6,12,0][i])">{{s}}</button></div></div>
  <div v-if="error" role="alert" class="error">{{error}} <button @click="load(months)">重试</button></div>
  <article v-if="pending&&!data" class="waiting"><span class="loader"></span>正在汇总交易明细…</article>
@@ -85,7 +85,7 @@ const Overview={
  </div>
  <div class="analytics">
  <article class="series" :style="{'--ink':palette[keyName]}">
- <div class="hero"><h2>{{metrics[keyName]}}趋势</h2><small><i class="legend"></i>按月 · {{keyName==='units'?'件':'GBP'}}</small></div>
+ <div class="hero"><h2>{{metrics[keyName]}}趋势</h2><small><i class="legend"></i>按月 · {{keyName==='units'?'件':$root.currency}}</small></div>
  <div class="plot" @mouseleave="hover=-1">
  <div class="gridline" v-for="tick in axis.ticks" :style="{top:tick.y+'%'}"><span>{{tick.label}}</span></div>
  <svg viewBox="0 0 100 100" preserveAspectRatio="none" class="area" aria-hidden="true">
@@ -101,7 +101,7 @@ const Overview={
  </div>
  <small class="hint partial-note" v-if="selected.partial||data.series[0].partial">橙色标记为非整月{{selected.partial?'，末月仅统计至 '+selected.end:''}}。</small><small class="hint" v-else>点击月份，按商品进一步分析。</small>
  </article>
- <article class="markets"><div class="hero"><h2>市场排名</h2><small>净销售额 · GBP</small></div>
+ <article class="markets"><div class="hero"><h2>市场排名</h2><small>净销售额 · {{$root.currency}}</small></div>
  <button v-for="(m,i) in data.markets" :disabled="busy||!m.can_filter" :title="m.can_filter?'查看'+m.label+'月度趋势':m.country" @click="market(m)">
  <span>{{i+1}}</span><b>{{m.label}}</b><span>{{metricValue(m.net_sales)}}</span>
  <i><em :style="{width:Math.abs(m.net_sales)*100/axis.maxMarket+'%',background:m.net_sales<0?'#d56858':''}"></em></i></button>

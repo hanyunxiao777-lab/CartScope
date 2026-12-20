@@ -1,4 +1,4 @@
-"""Persistent single-user state. Money in signed 64-bit millionths of GBP."""
+"""Persistent single-user state. Money in signed 64-bit millionths of the dataset currency."""
 
 from dataclasses import replace
 

@@ -58,8 +58,6 @@ def summarize_window(frame, y, f, weights, attrs, clock, model_hash):
 def train(db, v, rid, emit):
     started = time.monotonic()
     meta = db.dataset(v)
-    if meta.get("currency", "GBP") != "GBP":
-        raise ValueError("当前仅支持 GBP 交易")
     days, dev, tests = calendar(meta)
     frames, labels, preds, training, checks = {}, {}, {}, {}, {}
     validation = {}

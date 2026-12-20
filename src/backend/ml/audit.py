@@ -59,7 +59,7 @@ def audit(tests, labels, masks, frames, names, repeats=2000):
                     n=int(g.sum()),
                     **{
                         k: [old[k], new[k], new[k] - old[k]]
-                        for k in ["k", "hits", "gbp"]
+                        for k in ["k", "hits", "amount"]
                     },
                 )
             results[name]["windows"][str(d)] = {

@@ -44,7 +44,7 @@ def card(data, ref):
         filtered=bool(p.get("customer") or p.get("sku") or p.get("cohort_id")),
         rows=len(rows),
         columns=list(rows[0]) if rows else [],
-        units="GBP / counts / %",
+        units=data.get("currency", "原币") + " / counts / %",
         types=[type(x).__name__ for x in rows[0].values()] if rows else [],
     )
 

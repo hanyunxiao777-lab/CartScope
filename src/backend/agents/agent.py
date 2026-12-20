@@ -300,6 +300,7 @@ def _run(db, run, emit):
             p["saved_id"] = s["parent"]["saved_id"]
         data = dict(
             version_id=version,
+            currency=summary["currency"],
             plan=p,
             rows=s["rows"],
             source=s["source"],
@@ -345,6 +346,8 @@ def _run(db, run, emit):
 
 
 def conclusion(data):
+    # Legacy reports did not store currency. Restore their exact text for export verification.
+    currency = data.get("currency", "英镑")
     rows = data["rows"]
     if not rows:
         return "所选范围没有交易记录。"
@@ -383,7 +386,7 @@ def conclusion(data):
     for k in p["metrics"]:
         val = r[k]
         unit = (
-            " 英镑" if k in ["gross_sales", "cancel_amount", "aov", "net_sales"] else ""
+            f" {currency}" if k in ["gross_sales", "cancel_amount", "aov", "net_sales"] else ""
         )
         pieces.append(
             METRICS[k] + ("不可计算" if val is None else " " + str(val) + unit)
@@ -401,6 +404,6 @@ def conclusion(data):
         pieces.append(d["note"].rstrip("。"))
         if "rest_delta" in d:
             pieces.append(
-                f"固定排除基期前 {len(d['selected'])} 家后，净额变化 {d['rest_delta']} 英镑"
+                f"固定排除基期前 {len(d['selected'])} 家后，净额变化 {d['rest_delta']} {currency}"
             )
     return "。".join(pieces)

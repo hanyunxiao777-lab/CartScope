@@ -311,9 +311,10 @@ def create_app(cfg=None, embedded=True):
     def versions():
         with db.business.connect() as cx:
             return [
-                dict(row)
+                dict(id=row.id, name=row.name, state=row.state,
+                     currency=row.currency or "原币")
                 for row in cx.execute(
-                    select(datasets.c.id, datasets.c.name, datasets.c.state)
+                    select(datasets.c.id, datasets.c.name, datasets.c.state, datasets.c.summary["currency"].as_string().label("currency"))
                     .where(datasets.c.state != "loading")
                     .order_by(datasets.c.created.desc())
                 ).mappings()
@@ -600,7 +601,7 @@ def create_app(cfg=None, embedded=True):
             ).most_common(5),
             cancellations=len({a["invoice"] for a in rows if a["kind"] == "cancel"}),
             transactions=rows,
-            amount_unit="0.000001 GBP",
+            amount_unit="0.000001 " + db.dataset(r["version_id"])["currency"],
         )
 
     @app.post(prefix + "/experiments", status_code=202)

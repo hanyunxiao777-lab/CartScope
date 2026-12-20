@@ -77,7 +77,7 @@ def link(terms):
         joins=[
             (expr, card) for a, b, expr, card in LINKS if a in chosen and b in chosen
         ],
-        meanings="day 是 YYYY-MM-DD。amount 与 price 为正的英镑金额，units 为绝对件数。kind 取 sale 或 cancel。净额按正向减取消。buyers 统计期为当前筛选范围。",
+        meanings="day 是 YYYY-MM-DD。amount 与 price 为正的原币金额，units 为绝对件数。kind 取 sale 或 cancel。净额按正向减取消。buyers 统计期为当前筛选范围。",
     )
 
 

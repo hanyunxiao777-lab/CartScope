@@ -156,8 +156,6 @@ def draft(db, request):
         raise ValueError("请填写经营目标")
     args = parse(q, request, previous)
     _days, dev, tests = calendar(meta)
-    if meta.get("currency", "GBP") != "GBP":
-        raise ValueError("当前只支持英镑")
     day = request.day or date.fromisoformat(previous.get("day", meta["last"]))
     if args["mode"] == "history" and str(day) != meta["last"]:
         raise ValueError("三期回测使用版本末日，请选择版本末日")
@@ -409,7 +407,8 @@ def router(db):
             raise ValueError("名单已变更")
         stream = io.StringIO()
         writer = csv.writer(stream)
-        writer.writerow(["customer", "predicted_probability", "expected_gbp"])
+        writer.writerow(["customer", "predicted_probability", "expected_amount", "currency"])
+        currency = db.dataset(data["plan"]["version"])["currency"]
         chosen = set(scores["selected"])
         for c, p, m in zip(scores["ids"], scores["x"], scores["m"], strict=True):
             if c in chosen:
@@ -417,7 +416,7 @@ def router(db):
                     [
                         "'" + c if c.lstrip().startswith(("=", "+", "-", "@")) else c,
                         p,
-                        p * m,
+                        p * m, currency,
                     ]
                 )
         if len(body.purpose.strip()) < 2:

@@ -126,7 +126,7 @@ window.DecisionAgent={
  </div>
  <div class="lab-sheet">
  <template v-if="plan">
- <div class="lab-line"><strong>{{plan.mode==='history'?'历史对照':'未来 90 天预测'}} · 全店</strong><small>{{plan.day}} · 预算 {{plan.budget}}% · GBP</small></div>
+ <div class="lab-line"><strong>{{plan.mode==='history'?'历史对照':'未来 90 天预测'}} · 全店</strong><small>{{plan.day}} · 预算 {{plan.budget}}% · {{current?.currency||'原币'}}</small></div>
  <p>{{plan.question}}</p>
  <div v-if="draft" class="lab-call">
  <h3>请确认本轮范围</h3>
@@ -140,12 +140,12 @@ window.DecisionAgent={
  <div class="lab-call" v-if="r.mode==='history'">
  <b>{{r.recommendation}} · {{r.reason}}</b>
  <div class="lab-kpis"><div>金额覆盖差<b>{{sign(r.share_pp)}} pp</b></div><div>复购覆盖差<b>{{sign(r.recall_pp)}} pp</b></div><div>命中变化<b>{{r.hit_delta}} 人次</b></div></div>
- <p>{{r.policy}} 对比 X · 三期历史覆盖金额变化 {{sign(r.amount_delta)}} GBP。最差一期复购 {{sign(r.worst)}} pp。</p>
+ <p>{{r.policy}} 对比 X · 三期历史覆盖金额变化 {{sign(r.amount_delta)}} {{current?.currency||'原币'}}。最差一期复购 {{sign(r.worst)}} pp。</p>
  <small v-if="r.ci?.share&&r.ci?.recall">95% 区间 · 金额 {{r.ci.share.map(sign).join(' 至 ')}} pp，复购 {{r.ci.recall.map(sign).join(' 至 ')}} pp。</small>
  </div>
  <div class="lab-call" v-else>
  <strong>{{r.simulation?'仅模拟 · 不提供名单':'基准预测'}} · {{r.policy}}</strong>
- <div class="lab-kpis"><div>候选 / 入选<b>{{r.n}} / {{r.k}}</b></div><div>预计复购人数<b>{{fmt(r.expected_hits,1)}}</b></div><div>预期金额 · GBP<b>{{fmt(r.expected_amount)}}</b></div></div>
+ <div class="lab-kpis"><div>候选 / 入选<b>{{r.n}} / {{r.k}}</b></div><div>预计复购人数<b>{{fmt(r.expected_hits,1)}}</b></div><div>预期金额 · {{current?.currency||'原币'}}<b>{{fmt(r.expected_amount)}}</b></div></div>
  <p>观察到期日 {{r.due}}。{{r.reason}}</p>
  </div>
  <div v-if="r.rows" class="lab-scroll"><table><thead><tr><th>窗口</th><th>命中 / 复购</th><th>复购差</th><th>金额差</th></tr></thead><tbody><tr v-for="w in r.rows"><td>{{w.day}}</td><td>{{w.hits}} / {{w.positive}}</td><td>{{sign(w.recall_pp)}} {{w.recall_pp < -plan.loss?'超限':''}}</td><td>{{sign(w.share_pp)}}</td></tr></tbody></table></div>

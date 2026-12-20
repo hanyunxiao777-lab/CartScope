@@ -98,7 +98,7 @@ def profile(db, v, cutoff):
         positives=int(labels.repeat.sum()) if valid else None,
         gross_scaled=int(labels.gross_scaled.sum()) if valid else None,
         scale=SCALE,
-        currency=meta.get("currency", "GBP"),
+        currency=meta.get("currency", "原币"),
         fields=list(data.columns),
         observed_cancellations=int(data.kind.eq("cancel").sum()),
         recipes=[]
@@ -140,7 +140,7 @@ def snapshot(db, v, cutoff, recipe="baseline"):
         max_source_day=last,
         quality=stats,
         count=len(frame),
-        currency=meta.get("currency", "GBP"),
+        currency=meta.get("currency", "原币"),
     )
     return frame, manifest
 

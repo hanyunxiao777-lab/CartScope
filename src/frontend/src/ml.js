@@ -1,5 +1,5 @@
 window.BudgetReview={
- props:['report','budget','day'],
+ props:['report','budget','day','currency'],
  emits:['window'],
  data:()=>({choice:'auto',limit:'0.5',target:3,peek:''}),
  computed:{
@@ -7,7 +7,7 @@ window.BudgetReview={
    selected(){return this.choice==='auto'?this.group.picks[this.limit]:this.choice},
    rows(){
      return Object.keys(this.group.windows[this.day]).map(name=>{
-       const windows=Object.entries(this.group.windows).map(([d,r])=>({...r[name],d,dh:r[name].hits-r.X.hits,da:r[name].gbp-r.X.gbp}))
+       const windows=Object.entries(this.group.windows).map(([d,r])=>({...r[name],d,dh:r[name].hits-r.X.hits,da:(r[name].amount??r[name].gbp)-(r.X.amount??r.X.gbp)}))
        const sum=k=>windows.reduce((n,r)=>n+r[k],0)
        return {name,windows,x:sum('recall_pp')/windows.length,y:sum('share_pp')/windows.length,worst:Math.min(...windows.map(r=>r.recall_pp)),hits:sum('hits'),dh:sum('dh'),da:sum('da')}
      }).sort((a,b)=>b.y-a.y)
@@ -41,7 +41,7 @@ window.BudgetReview={
  <select aria-label="探索策略" v-model="choice"><option value="auto">自动 · {{group.picks[limit]}}</option><option v-for="r in rows" :value="r.name">{{r.name}}</option></select></div>
  <div class="lab-call">
  <b>{{status}}</b> · {{selected}} 对比 X　{{choice==='auto'?'验证期选定':'手动对照'}} 
- <div class="lab-kpis"><div>金额覆盖差<b>{{fmt(picked.y)}} pp</b></div><div>复购覆盖差<b>{{fmt(picked.x)}} pp</b></div><div>命中变化<b>{{picked.dh>0?'+':''}}{{picked.dh}} 人次</b></div><div>覆盖金额差 · GBP<b>{{fmt(picked.da)}}</b></div></div>
+ <div class="lab-kpis"><div>金额覆盖差<b>{{fmt(picked.y)}} pp</b></div><div>复购覆盖差<b>{{fmt(picked.x)}} pp</b></div><div>命中变化<b>{{picked.dh>0?'+':''}}{{picked.dh}} 人次</b></div><div>覆盖金额差 · {{currency}}<b>{{fmt(picked.da)}}</b></div></div>
  <small>按窗口等权平均，最差一期复购差 {{fmt(picked.worst)}} pp。验证期同时用于选权重和策略，结果仅作探索，不自动替换基准。</small>
  </div>
  <div class="live-grid">
@@ -65,13 +65,13 @@ window.BudgetReview={
  <tbody><tr v-for="r in picked.windows"><td><button :class="{active:r.d===day}" @click="$emit('window',r.d)">{{r.d}}</button></td><td>{{r.k}} / {{r.hits}}</td><td>{{fmt(r.recall_pp)}} {{r.recall_pp < -limit?'超限':''}}</td><td>{{fmt(r.share_pp)}} {{r.fallback?'已回退':''}}</td></tr></tbody></table></div>
  <p v-if="ci?.share && ci?.recall">95% 区间 · 金额 {{ci.share.map(fmt).join(' 至 ')}} pp，复购 {{ci.recall.map(fmt).join(' 至 ')}} pp</p>
  <small v-else>该策略未单独估计区间。</small>
- <p>选中窗口覆盖 {{group.windows[day][selected].gbp.toLocaleString('zh-CN')}} GBP，基准 {{group.windows[day].X.gbp.toLocaleString('zh-CN')}} GBP。</p>
+ <p>选中窗口覆盖 {{(group.windows[day][selected].amount??group.windows[day][selected].gbp).toLocaleString('zh-CN')}} {{currency}}，基准 {{(group.windows[day].X.amount??group.windows[day].X.gbp).toLocaleString('zh-CN')}} {{currency}}。</p>
  <small>value 按预期金额排序，log 将金额对数加入复购评分，cap 限制预测复购损失。结果按实际复购逐期核验。</small>
  </div></div>
  <details v-if="segment" class="live-panel"><summary>{{day}} · {{selected}} 与基准的分群差异</summary>
- <div class="lab-scroll"><table class="heat"><thead><tr><th>客户群</th><th>候选</th><th>入选变化</th><th>命中变化</th><th>金额变化 · GBP</th></tr></thead>
+ <div class="lab-scroll"><table class="heat"><thead><tr><th>客户群</th><th>候选</th><th>入选变化</th><th>命中变化</th><th>金额变化 · {{currency}}</th></tr></thead>
  <tbody><tr v-for="(r,key) in segment.groups"><td>{{({one:'一单',two_four:'二至四单',five_plus:'五单以上',cancel:'有取消记录',top_spend:'消费前 20%'})[key]}}</td>
- <td>{{r.n}}</td><td>{{r.k[2]}}</td><td>{{r.hits[2]}}</td><td>{{fmt(r.gbp[2])}}</td></tr></tbody></table></div>
+ <td>{{r.n}}</td><td>{{r.k[2]}}</td><td>{{r.hits[2]}}</td><td>{{fmt((r.amount??r.gbp)[2])}}</td></tr></tbody></table></div>
  <small>使用同一全局名单。取消和高消费客户可能与其他组重叠。<span v-if="segment.without_largest_pp!=null">剔除当期最大客户金额后，金额覆盖差 {{fmt(segment.without_largest_pp)}} pp。</span></small></details>
  <details class="live-panel"><summary>六个候选模型 · 30 轮集成 · {{report.fits}} 次拟合 · {{report.elapsed.toFixed(1)}} 秒</summary>
  <div v-for="(w,name) in report.weights" class="lab-bar"><span>{{({X:'XGBoost',G:'LightGBM',L:'逻辑回归'})[name[0]]}} · {{name.endsWith('extended')?45:17}} 项</span><div><i :style="{width:w*100+'%'}"></i></div>{{(w*100).toFixed(1)}}%</div>
@@ -90,6 +90,7 @@ window.LiveDiagnostics={
  },
  beforeUnmount(){this.seq++;clearTimeout(this.timer)},
  computed:{
+  currency(){return this.published.find(v=>v.id===this.version)?.currency||"原币"},
   published(){return this.$root.versions.filter(r=>r.state==='published')},
   result(){return this.ensemble?this.bundle?.windows[this.day]:this.cache[this.rid+'/'+this.day]},
   current(){return this.result.models.X1[this.budget/5-1]},
@@ -229,14 +230,14 @@ window.LiveDiagnostics={
  <p v-if="loading">正在核验模型、客户集合和复购标签…</p>
  <p v-else-if="!rid&&version&&!active&&!error">当前版本尚无成功回测，请先新建训练。</p>
  <template v-if="result">
- <div class="lab-line"><b>历史验证 · 截止 {{day}}</b><small>实际标签 90 天 · GBP</small>
+ <div class="lab-line"><b>历史验证 · 截止 {{day}}</b><small>实际标签 90 天 · {{currency}}</small>
  <button v-for="b in [10,20,30]" :class="{active:b===budget}" @click="budget=marker=b">{{b}}%</button>
  <button @click="save">下载汇总</button></div>
- <budget-review ref="review" v-if="bundle" :key="rid" :report="bundle" :day="day" :budget="budget" @window="day=$event"></budget-review>
+ <budget-review :currency="currency" ref="review" v-if="bundle" :key="rid" :report="bundle" :day="day" :budget="budget" @window="day=$event"></budget-review>
  <h3 v-if="bundle" style="margin:24px 0 10px">单期模型诊断 · {{day}} · 以下按复购概率排序</h3>
  <div class="lab-call">
  <b>XGBoost</b>　从 {{fmt(result.n)}} 人中选出 {{fmt(current.k)}} 人，命中 {{fmt(current.hits)}} 人
- <div class="lab-kpis"><div>复购覆盖<b>{{pct(current.recall)}}</b></div><div>销售额覆盖<b>{{pct(current.share)}}</b></div><div>Lift<b>{{fmt(current.lift,2)}}×</b></div><div>覆盖金额 · GBP<b>{{fmt(current.amount,2)}}</b></div></div>
+ <div class="lab-kpis"><div>复购覆盖<b>{{pct(current.recall)}}</b></div><div>销售额覆盖<b>{{pct(current.share)}}</b></div><div>Lift<b>{{fmt(current.lift,2)}}×</b></div><div>覆盖金额 · {{currency}}<b>{{fmt(current.amount,2)}}</b></div></div>
  <small>Lift 为入选客户复购率与全体复购率的比值。金额为名单内历史成交额，不代表营销增收。</small>
  </div>
  <div class="live-grid">
@@ -277,7 +278,7 @@ window.LiveDiagnostics={
  </div>
  <details class="live-panel"><summary>计算依据与模型版本</summary>
  <p>回测 {{rid}} · 数据 {{version}} · XGBoost SHA-256 {{result.model_hash}}</p>
- <p>复购覆盖 {{current.hits}} / {{result.positives}}，金额覆盖 {{fmt(current.amount,3)}} / {{fmt(result.gross,3)}} GBP。以未舍入数计算。</p>
+ <p>复购覆盖 {{current.hits}} / {{result.positives}}，金额覆盖 {{fmt(current.amount,3)}} / {{fmt(result.gross,3)}} {{currency}}。以未舍入数计算。</p>
  <template v-if="bundle"><p>训练截面 {{bundle.training[day].join('、')}}。SHAP 解释 45 项 XGBoost 子模型，未包含集成及金额排序的影响。缺失指示列由训练期生成。</p><p v-for="(s,k) in result.seconds">{{k}} · 拟合与评分 {{fmt(s,3)}} 秒</p></template>
  <template v-else><p v-for="(m,k) in models">{{m}} · 14 项特征 · 本期拟合 {{fmt(result.seconds[k],3)}} 秒</p></template>
  </details>

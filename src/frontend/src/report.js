@@ -73,7 +73,7 @@ const splitWorkbench={
   money(k){return ['gross_sales','net_sales','aov','cancel_amount'].includes(k)},
   amount(n,k){
    if(n==null)return '—'
-   if(this.money(k))return (Number(n)<0?'−':'')+'£'+formatted(Math.abs(n),2)
+   if(this.money(k))return (Number(n)<0?'−':'')+formatted(Math.abs(n),2)
    return formatted(n,Number.isInteger(Number(n))?0:2)
   },
   tick(n){return Math.abs(n)>=10000?+(n/10000).toFixed(2)+'万':Number(n.toFixed(2))},

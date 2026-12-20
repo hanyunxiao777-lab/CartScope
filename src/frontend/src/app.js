@@ -8,6 +8,7 @@ const app=Vue.createApp({
  windowKey:'2011-09-01',budget:20,model:'X1',compare:'L1',simulation:null,forecast:'',cancelled:false,
  prompts:['英国上月净销售额为什么下降？','还是这五家，按周看','按商品看上月净额前十','首购客户留存']}),
  computed:{
+  currency(){return this.versions.find(item=>item.id===this.v)?.currency||'原币'},
   providerLabel(){const p=this.cfg.connections?.find(x=>x.id===this.providerId);return p?p.model+' · '+p.host:this.cfg.model},
   filteredCases(){const q=this.caseFilter.toLowerCase();return this.caseData.items.filter(x=>(x.term+" "+x.content).toLowerCase().includes(q))},
   mappingError(){
@@ -218,6 +219,7 @@ const app=Vue.createApp({
    if(this.mappingError||!this.pendingFile||this.busy||this.pause)return
    const body=new FormData();body.append('file',this.pendingFile)
    const changes=Object.entries(this.mapping).filter(([k,v])=>this.preview.suggested[k]!==v||(!v&&this.preview.ambiguous.includes(k)))
+   if(this.preview.currency)changes.push(['currency',this.preview.currency])
    body.append('mapping',JSON.stringify(Object.fromEntries(changes)))
    const r=await this.job('/imports',body)
    if(r){await this.imported(r);this.go(0);this.clearImport()}
