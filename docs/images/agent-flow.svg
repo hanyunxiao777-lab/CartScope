@@ -1,17 +1,77 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="748" viewBox="0 0 1120 748">
-<title>CartScope 分析流程与工具反馈</title>
-<defs><linearGradient id="navy"><stop stop-color="#242f67"/><stop offset="1" stop-color="#5154ce"/></linearGradient><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#626acf"/></marker></defs>
-<rect width="1120" height="748" rx="26" fill="#f5f7ff"/>
-<g text-anchor="middle" font-family="Microsoft YaHei, sans-serif">
-<g stroke="#626acf" stroke-width="3" fill="none" marker-end="url(#arrow)">
-<path d="M480 122V170" /><path d="M480 270V320" /><path d="M480 290H176V320" /><path d="M480 290H784V320" /><path d="M176 420V446H480V470" /><path d="M784 420V446H480V470" /><path d="M480 420V470" /><path d="M480 570V620" /><path d="M800 521H1016V221H802" stroke-dasharray="8 5"/>
-</g>
-<rect x="160" y="24" width="640" height="98" rx="18" fill="#fff" stroke="#ccd6f0"/><text x="480" y="63" fill="#1d2b56" font-size="27" font-weight="bold">分析对话</text><text x="480" y="99" fill="#536587" font-size="21">用户问题 · 当前数据 · 会话上下文</text>
-<rect x="160" y="172" width="640" height="98" rx="18" fill="url(#navy)" stroke="#ccd6f0"/><text x="480" y="211" fill="white" font-size="27" font-weight="bold">Agent Harness  ·  规划与执行</text><text x="480" y="247" fill="#ebefff" font-size="21">选择工具 · 检查参数 · 控制轮次和时间</text>
-<rect x="32" y="322" width="288" height="98" rx="18" fill="#fff" stroke="#ccd6f0"/><text x="176" y="361" fill="#1d2b56" font-size="27" font-weight="bold">SQL 查询</text><text x="176" y="397" fill="#536587" font-size="21">筛选、分组与汇总</text>
-<rect x="336" y="322" width="288" height="98" rx="18" fill="#fff" stroke="#ccd6f0"/><text x="480" y="361" fill="#1d2b56" font-size="27" font-weight="bold">表格与 Python</text><text x="480" y="397" fill="#536587" font-size="21">关联、变换与计算</text>
-<rect x="640" y="322" width="288" height="98" rx="18" fill="#fff" stroke="#ccd6f0"/><text x="784" y="361" fill="#1d2b56" font-size="27" font-weight="bold">机器学习</text><text x="784" y="397" fill="#536587" font-size="21">构造特征与比较模型</text>
-<rect x="160" y="472" width="640" height="98" rx="18" fill="#e3f7f4" stroke="#ccd6f0"/><text x="480" y="511" fill="#08685f" font-size="27" font-weight="bold">检查结果</text><text x="480" y="547" fill="#206761" font-size="21">核对工具返回值、数据来源和报告依据</text>
-<rect x="160" y="622" width="640" height="98" rx="18" fill="#1b2850" stroke="#ccd6f0"/><text x="480" y="661" fill="white" font-size="27" font-weight="bold">交付报告，结束本轮</text><text x="480" y="697" fill="#e5ecff" font-size="21">结论 · 图表 · 可追溯的明细 · 后续建议</text>
-<rect x="940" y="308" width="152" height="126" rx="15" fill="#e5e9ff"/>
-<g fill="#414da4" font-size="21"><text x="1016" y="346">调用失败或</text><text x="1016" y="377">证据不足</text><text x="1016" y="412" font-weight="bold">预算内调整</text></g></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1200" width="1200" height="1200" font-family="Microsoft YaHei, PingFang SC, sans-serif">
+<title>CartScope 多 Agent 协作与自主实验</title>
+<desc>调度 Agent 根据会话上下文委派任务。七类专业角色共享结果引用。建模时用验证集反馈调整方案，选定后才用测试集评估。</desc>
+<defs><linearGradient id="blue"><stop stop-color="#232e69"/><stop offset="1" stop-color="#504ec5"/></linearGradient></defs>
+<rect x="0" y="0" width="1200" height="1200" rx="20" fill="#f4f6fe" stroke="none" stroke-width="2"/>
+<rect x="28" y="24" width="1144" height="80" rx="20" fill="url(#blue)" stroke="none" stroke-width="2"/>
+<text x="600" y="75" text-anchor="middle" font-size="30" font-weight="700" fill="#fff">分析对话     /     用户目标、当前数据与业务约束</text>
+<path d="M600 104V139" stroke="#4c53c6" stroke-width="3" fill="none"/><path d="M0 0L-13 -7L-13 7Z" transform="translate(600 139) rotate(90)" fill="#4c53c6"/>
+<rect x="28" y="142" width="330" height="188" rx="20" fill="#fff" stroke="#d4dcf3" stroke-width="2"/>
+<text x="193" y="187" text-anchor="middle" font-size="28" font-weight="700" fill="#4c53c6">会话上下文</text>
+<text x="193" y="229" text-anchor="middle" font-size="22" font-weight="400" fill="#44597a">沿父轮读取历史</text>
+<text x="193" y="264" text-anchor="middle" font-size="22" font-weight="400" fill="#44597a">压缩旧消息与工具结果</text>
+<text x="193" y="299" text-anchor="middle" font-size="22" font-weight="400" fill="#44597a">按引用取回所需明细</text>
+<rect x="842" y="142" width="330" height="188" rx="20" fill="#fff" stroke="#d4dcf3" stroke-width="2"/>
+<text x="1007" y="187" text-anchor="middle" font-size="28" font-weight="700" fill="#4c53c6">共享工作区</text>
+<text x="1007" y="229" text-anchor="middle" font-size="22" font-weight="400" fill="#44597a">登记表格版本与结果编号</text>
+<text x="1007" y="264" text-anchor="middle" font-size="22" font-weight="400" fill="#44597a">记录来源工具和上游引用</text>
+<text x="1007" y="299" text-anchor="middle" font-size="22" font-weight="400" fill="#44597a">复用已验证的中间结果</text>
+<rect x="410" y="142" width="380" height="188" rx="20" fill="#e6eaff" stroke="#bfc8ff" stroke-width="2"/>
+<text x="600" y="186" text-anchor="middle" font-size="31" font-weight="700" fill="#192b50">调度 Agent</text>
+<text x="600" y="229" text-anchor="middle" font-size="24" font-weight="400" fill="#192b50">拆解目标 · 选择角色</text>
+<text x="600" y="265" text-anchor="middle" font-size="24" font-weight="400" fill="#192b50">根据反馈调整计划</text>
+<text x="600" y="306" text-anchor="middle" font-size="21" font-weight="400" fill="#4c53c6">Agent Harness 控制权限与预算</text>
+<path d="M358 235H408" stroke="#4c53c6" stroke-width="3" fill="none"/><path d="M0 0L-13 -7V-0L-13 7Z" transform="translate(408 235) rotate(0)" fill="#4c53c6"/>
+<path d="M842 235H792" stroke="#4c53c6" stroke-width="3" fill="none"/><path d="M0 0L-13 -7V-0L-13 7Z" transform="translate(792 235) rotate(180)" fill="#4c53c6"/>
+<path d="M485 330V403" stroke="#4c53c6" stroke-width="3" fill="none"/><path d="M0 0L-13 -7V-0L-13 7Z" transform="translate(485 403) rotate(90)" fill="#4c53c6"/>
+<path d="M715 404V331" stroke="#4c53c6" stroke-width="3" fill="none"/><path d="M0 0L-13 -7V-0L-13 7Z" transform="translate(715 331) rotate(-90)" fill="#4c53c6"/>
+<text x="325" y="375" text-anchor="middle" font-size="22" font-weight="700" fill="#4c53c6">委派目标、引用和步数</text>
+<text x="875" y="375" text-anchor="middle" font-size="22" font-weight="700" fill="#4c53c6">交回摘要与结果引用</text>
+<rect x="28" y="405" width="1144" height="312" rx="20" fill="#fff" stroke="#d4dcf3" stroke-width="2"/>
+<text x="600" y="449" text-anchor="middle" font-size="27" font-weight="700" fill="#192b50">专业 Agent  ·  按需参与，可连续调用工具</text>
+<rect x="60" y="472" width="258" height="102" rx="20" fill="#f0f3ff" stroke="none" stroke-width="2"/>
+<text x="189" y="512" text-anchor="middle" font-size="26" font-weight="700" fill="#4c53c6">数据理解</text>
+<text x="189" y="550" text-anchor="middle" font-size="22" font-weight="400" fill="#44597a">字段、粒度与质量</text>
+<rect x="334" y="472" width="258" height="102" rx="20" fill="#f0f3ff" stroke="none" stroke-width="2"/>
+<text x="463" y="512" text-anchor="middle" font-size="26" font-weight="700" fill="#4c53c6">数据准备</text>
+<text x="463" y="550" text-anchor="middle" font-size="22" font-weight="400" fill="#44597a">SQL 与表格变换</text>
+<rect x="608" y="472" width="258" height="102" rx="20" fill="#f0f3ff" stroke="none" stroke-width="2"/>
+<text x="737" y="512" text-anchor="middle" font-size="26" font-weight="700" fill="#4c53c6">业务洞察</text>
+<text x="737" y="550" text-anchor="middle" font-size="22" font-weight="400" fill="#44597a">统计检验与 Python</text>
+<rect x="882" y="472" width="258" height="102" rx="20" fill="#f0f3ff" stroke="none" stroke-width="2"/>
+<text x="1011" y="512" text-anchor="middle" font-size="26" font-weight="700" fill="#4c53c6">可视化</text>
+<text x="1011" y="550" text-anchor="middle" font-size="22" font-weight="400" fill="#44597a">选择图表和度量</text>
+<rect x="62" y="590" width="348" height="102" rx="20" fill="#e1f6f2" stroke="none" stroke-width="2"/>
+<text x="236" y="630" text-anchor="middle" font-size="26" font-weight="700" fill="#08776d">特征工程</text>
+<text x="236" y="668" text-anchor="middle" font-size="22" font-weight="400" fill="#44597a">构造特征与消融对比</text>
+<rect x="426" y="590" width="348" height="102" rx="20" fill="#e1f6f2" stroke="none" stroke-width="2"/>
+<text x="600" y="630" text-anchor="middle" font-size="26" font-weight="700" fill="#08776d">建模优化</text>
+<text x="600" y="668" text-anchor="middle" font-size="22" font-weight="400" fill="#44597a">训练模型与选择阈值</text>
+<rect x="790" y="590" width="348" height="102" rx="20" fill="#e1f6f2" stroke="none" stroke-width="2"/>
+<text x="964" y="630" text-anchor="middle" font-size="26" font-weight="700" fill="#08776d">结果核验</text>
+<text x="964" y="668" text-anchor="middle" font-size="22" font-weight="400" fill="#44597a">复核指标、误差和证据</text>
+<path d="M600 717V759" stroke="#08776d" stroke-width="3" fill="none"/><path d="M0 0L-13 -7V-0L-13 7Z" transform="translate(600 759) rotate(90)" fill="#08776d"/>
+<rect x="28" y="760" width="1144" height="286" rx="20" fill="#e7f7f4" stroke="#b4dfd9" stroke-width="2"/>
+<text x="600" y="803" text-anchor="middle" font-size="28" font-weight="700" fill="#08776d">自主实验  ·  仅在需要建模时展开</text>
+<rect x="74" y="829" width="236" height="100" rx="20" fill="#fff" stroke="none" stroke-width="2"/>
+<text x="192" y="869" text-anchor="middle" font-size="25" font-weight="700" fill="#192b50">建立基线</text>
+<text x="192" y="906" text-anchor="middle" font-size="22" font-weight="400" fill="#44597a">固定样本与指标</text>
+<path d="M310 879h34" stroke="#08776d" stroke-width="3" fill="none"/><path d="M0 0L-13 -7V-0L-13 7Z" transform="translate(344 879) rotate(0)" fill="#08776d"/>
+<rect x="346" y="829" width="236" height="100" rx="20" fill="#fff" stroke="none" stroke-width="2"/>
+<text x="464" y="869" text-anchor="middle" font-size="25" font-weight="700" fill="#192b50">提出候选</text>
+<text x="464" y="906" text-anchor="middle" font-size="22" font-weight="400" fill="#44597a">改变特征或模型</text>
+<path d="M582 879h34" stroke="#08776d" stroke-width="3" fill="none"/><path d="M0 0L-13 -7V-0L-13 7Z" transform="translate(616 879) rotate(0)" fill="#08776d"/>
+<rect x="618" y="829" width="236" height="100" rx="20" fill="#fff" stroke="none" stroke-width="2"/>
+<text x="736" y="869" text-anchor="middle" font-size="25" font-weight="700" fill="#192b50">验证集对比</text>
+<text x="736" y="906" text-anchor="middle" font-size="22" font-weight="400" fill="#44597a">检查增益与约束</text>
+<path d="M854 879h34" stroke="#08776d" stroke-width="3" fill="none"/><path d="M0 0L-13 -7V-0L-13 7Z" transform="translate(888 879) rotate(0)" fill="#08776d"/>
+<rect x="890" y="829" width="236" height="100" rx="20" fill="#fff" stroke="none" stroke-width="2"/>
+<text x="1008" y="869" text-anchor="middle" font-size="25" font-weight="700" fill="#192b50">选定方案</text>
+<text x="1008" y="906" text-anchor="middle" font-size="22" font-weight="400" fill="#44597a">测试集独立评估</text>
+<path d="M736 929V960H464V931" stroke="#08776d" stroke-width="3" fill="none"/><path d="M0 0L-13 -7V-0L-13 7Z" transform="translate(464 931) rotate(-90)" fill="#08776d"/>
+<text x="600" y="1016" text-anchor="middle" font-size="23" font-weight="400" fill="#08776d">继续搜索时参考已测组合、失败原因和剩余预算。候选没有改善时可保留基线。</text>
+<path d="M600 1046V1081" stroke="#4c53c6" stroke-width="3" fill="none"/><path d="M0 0L-13 -7V-0L-13 7Z" transform="translate(600 1081) rotate(90)" fill="#4c53c6"/>
+<rect x="28" y="1082" width="1144" height="96" rx="20" fill="url(#blue)" stroke="none" stroke-width="2"/>
+<text x="600" y="1122" text-anchor="middle" font-size="27" font-weight="700" fill="#fff">核对证据，交付分析报告</text>
+<text x="600" y="1156" text-anchor="middle" font-size="22" font-weight="400" fill="#e3eaff">结论关联图表与计算明细  ·  后续建议由用户发起新一轮分析</text>
+<path d="M64 717V739H14V1063H64V1077" fill="none" stroke="#4c53c6" stroke-width="3"/><path d="M57 1070L64 1082L71 1070Z" fill="#4c53c6"/><text x="84" y="747" fill="#414ba2" font-size="22">无需建模时直接核验</text></svg>
