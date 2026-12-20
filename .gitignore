@@ -1,0 +1,27 @@
+config.ini
+.env*
+*.db*
+*.sqlite*
+*.log
+.venv/
+.datapilot/
+.dataagent/
+__pycache__/
+.pytest_cache/
+node_modules/
+dist/
+*.pyc
+.ruff_cache/
+.cache/
+*.joblib
+*.feather
+
+# Local tooling and build products
+.coverage*
+htmlcov/
+*.egg-info/
+*.pyo
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
