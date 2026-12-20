@@ -16,10 +16,23 @@ CartScope 是一个可以在本机运行的电商数据分析助手。导入订�
 
 [![经营概览中的销售指标、月度趋势和地区排名](docs/images/retail-dashboard.png)](docs/images/retail-dashboard.png)
 
-| 分析对话 | 销售对比报告 |
-| --- | --- |
-| [![选择数据和模型，输入分析问题](docs/images/retail-chat.png)](docs/images/retail-chat.png) | [![两个月的净销售额对比](docs/images/retail-report.png)](docs/images/retail-report.png) |
-| 选好数据和模型，在同一会话里继续提问。 | 在图表、明细和 SQL 之间切换，核对数字。 |
+### 分析对话
+
+选好数据和模型，输入问题。后续提问可以沿用同一会话的筛选条件。
+
+[![选择数据和模型，输入分析问题](docs/images/retail-chat.png)](docs/images/retail-chat.png)
+
+### Agent 执行过程
+
+展开对话中的「执行过程」，可以查看每一步的处理记录。下图使用本地规则模式，展示从读取条件到复核结果的六个步骤。
+
+[![英国净销售额环比分析的六步执行记录和核验结果](docs/images/retail-process.png)](docs/images/retail-process.png)
+
+### 销售对比报告
+
+对照基期和本期的净销售额，切换到明细或「核验与 SQL」查看计算依据。
+
+[![两个月的净销售额对比](docs/images/retail-report.png)](docs/images/retail-report.png)
 
 ### 客户留存
 
