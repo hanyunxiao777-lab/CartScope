@@ -1,98 +1,101 @@
-<div align="center">
-
-<img src="docs/images/cartscope.svg" width="86" alt="CartScope">
+![CartScope 电商数据分析助手](docs/images/cartscope-banner.svg)
 
 # CartScope
 
-**面向电商运营的 AI 数据分析助手**
+[界面预览](#界面预览) · [快速开始](#快速开始) · [下载电商数据](#下载电商数据) · [Agent 架构](#agent-架构) · [文档导航](#文档导航)
 
-订单与退款 · 商品表现 · 客户留存 · 复购预测
+CartScope 是一个可以在本机运行的电商数据分析助手。导入订单后，你可以直接查看销售趋势和客户留存，也可以用自然语言提出问题，让 Agent 查询数据、处理表格或比较预测模型。报告保留了图表背后的明细和计算依据。
 
-[快速开始](#快速开始)　｜　[下载电商数据](#下载电商数据)　｜　[工作原理](#工作原理)　｜　[文档](docs/README.md)　｜　[MIT](LICENSE)
+## 界面预览
 
-</div>
+以下截图使用 UCI Online Retail II 的真实交易数据。点击图片可查看大图。
 
-![CartScope 经营概览，展示月度销售趋势、市场排名和未完整月份](docs/images/retail-dashboard.png)
+### 经营概览
 
-## 从订单明细到经营报告
+净销售额、销售总额和取消金额分开显示。结合月度走势和地区排名，可以先判断哪些变化值得细看。
 
-CartScope 在本机读取店铺导出的 CSV 和 Excel。你可以先看整店的销售走势，再按商品、市场或客户追问。报告保留筛选条件、数据版本和计算依据，方便回头核对。
+[![经营概览中的销售指标、月度趋势和地区排名](docs/images/retail-dashboard.png)](docs/images/retail-dashboard.png)
 
-| 你关心的事 | 在工作台里能做什么 |
+| 分析对话 | 销售对比报告 |
 | --- | --- |
-| 销售额变化 | 对比两个时期，分开看销售总额变化和取消订单的影响 |
-| 商品表现 | 按销量或销售额排名，检查单个商品对整体变化的影响 |
-| 客户留存 | 按首次购买月份分组，查看后续购买情况和可观察的时间范围 |
-| 复购预测 | 对比模型和特征方案，检查召回率、精确率与触达成本 |
-| 多表分析 | 关联订单和退款明细，派生字段，复用上轮处理好的表格 |
+| [![选择数据和模型，输入分析问题](docs/images/retail-chat.png)](docs/images/retail-chat.png) | [![两个月的净销售额对比](docs/images/retail-report.png)](docs/images/retail-report.png) |
+| 选好数据和模型，在同一会话里继续提问。 | 在图表、明细和 SQL 之间切换，核对数字。 |
 
-<details>
-<summary><strong>查看分析报告界面</strong>　图表、明细、核验与 SQL</summary>
+### 客户留存
 
-![CartScope 分析报告与计算依据入口](docs/images/retail-report.png)
+每行代表同一个月首次下单的客户。沿着一行往右读，可以看到这批客户在后续各月的回购比例。
 
-</details>
-
-页面截图使用 UCI Online Retail II 公开数据，在本地规则模式下生成。经营报表按英镑统计。使用其他币种或不同退款口径时，请先看[订单字段与金额口径](docs/retail.md)。
+[![按首购月份分组的客户留存热力图](docs/images/retail-retention.png)](docs/images/retail-retention.png)
 
 ## 快速开始
 
-准备 Windows x64、Python 3.12 和 Node.js 22 或 24（含 npm）。在 GitHub 点击 **Code → Download ZIP**，解压后双击 **`start.cmd`**。首次启动会安装依赖、生成缺失的配置文件并打开[本地工作台](http://127.0.0.1:8765)。
+准备一台 Windows x64 电脑，安装 Python 3.12 和 Node.js 22 或 24（含 npm）。首次启动需要联网安装依赖。默认使用本机 SQLite，无需另装数据库。
 
-- **使用自己的表格**　进入「分析对话」，拖入 CSV 或 Excel。在「运行分析」旁添加支持工具调用的 OpenAI 兼容 API，或[连接本机模型](docs/configuration.md)。
-- **使用经营概览**　在「数据管理」上传符合字段要求的交易明细，检查预览后发布。没有现成订单时，可以下载下方的公开数据。
+### 1. 获取源码
+
+[下载 ZIP](https://github.com/hanyunxiao777-lab/CartScope/archive/refs/heads/main.zip) 并解压，打开能看到 `start.cmd` 的目录。使用 Git 也可以在 PowerShell 中运行以下命令。
+
+```powershell
+git clone https://github.com/hanyunxiao777-lab/CartScope.git
+cd CartScope
+```
+
+### 2. 启动工作台
+
+双击 **`start.cmd`**，或在项目目录打开 PowerShell 运行以下命令。
+
+```powershell
+.\start.cmd
+```
+
+脚本会创建虚拟环境、安装依赖，并在缺少配置时生成 `config.ini`。浏览器会自动打开[本地工作台](http://127.0.0.1:8765)。使用期间保持命令窗口开启，按 `Ctrl+C` 停止服务。
 
 <details>
 <summary>手动安装与启动</summary>
 
-在项目根目录打开 PowerShell。
-
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-npm.cmd ci --omit=dev --ignore-scripts
 if (!(Test-Path config.ini)) { Copy-Item config.example.ini config.ini }
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.lock
+npm.cmd ci --omit=dev --ignore-scripts
 .\.venv\Scripts\python.exe run.py --open-browser
 ```
 
-[requirements.txt](requirements.txt) 给出直接依赖的版本范围，自动启动使用 [requirements.lock](requirements.lock) 中的固定版本。按 Ctrl + C 停止服务。
-
 </details>
 
-## 下载电商数据
+### 3. 载入数据
 
-[Online Retail II](https://archive.ics.uci.edu/dataset/502/online+retail+ii) 收录了英国一家零售商在 2009 至 2011 年间的 **1,067,371 行交易明细**。原始数据单独下载，源码包不含订单。
+- **有订单明细**  进入「数据管理」，上传文件，核对字段后发布。在顶部选择已发布的版本，打开「经营概览」。
+- **有普通表格**  在「分析对话」中添加 CSV 或 XLSX 文件，直接围绕表格提问。
+- **手头没有数据**  按下方的[下载步骤](#下载电商数据)导入公开订单。查看经营概览无需模型密钥。
 
-完成安装后，在项目根目录打开 PowerShell。只下载 [UCI 官方 ZIP](https://archive.ics.uci.edu/static/public/502/online+retail+ii.zip) 时执行第一条命令。需要在工作台查看报表时，再执行第二条。
+### 4. 接入模型进行分析
+
+在「运行分析」旁打开模型菜单，选择「添加或管理 API」。填写服务地址（Base URL）、模型 ID 和 API Key，选择支持工具调用的 OpenAI 兼容模型。使用本地模型时，填写本机服务地址即可按服务要求配置密钥。
+
+选中模型，输入问题，检查授权范围后运行分析。完成后打开「分析报告」查看结果。远程服务会接收问题、字段、筛选条件和汇总摘要等信息，Python 计算需单独授权。详见[模型与存储配置](docs/configuration.md)。
+
+### 下载电商数据
+
+首次启动完成后，按 `Ctrl+C` 停止服务。在项目目录的 PowerShell 中运行以下命令，下载、校验并发布 UCI Online Retail II 订单。
 
 ```powershell
-.\.venv\Scripts\python.exe -m src.backend.uci --download-only .datapilot\uci
-.\.venv\Scripts\python.exe -m src.backend.uci --archive .datapilot\uci\uci502.zip --publish
+.\.venv\Scripts\python.exe -m src.backend.uci --publish
 ```
 
-第二条命令会写入当前配置的数据库，核对通过后在工作台发布该版本。刷新页面，选择 **UCI Online Retail II**。只想先看经营概览时无需模型密钥。[下载与导入源码](src/backend/uci.py)
+导入完成后再次运行 `.\start.cmd`，在工作台顶部选中 **UCI Online Retail II**，打开「经营概览」即可看到销售趋势。百万行订单的首次导入需要一些时间，请等命令执行完毕。
 
-## 工作原理
+## Agent 架构
 
-```mermaid
-flowchart LR
-    A[订单和业务问题] --> B[识别字段与统计口径]
-    B --> C[Agent 规划]
-    C --> D[SQL 查询]
-    C --> E[表格与 Python 计算]
-    C --> F[特征工程与模型对比]
-    D --> G[核对结果]
-    E --> G
-    F --> G
-    G -->|需要修正且预算充足| C
-    G --> H[图表和分析报告]
-```
+模型根据问题和已有结果决定下一步。执行器（Agent Harness）负责检查工具参数、控制执行次数和时间，并把计算结果或错误交回模型。图中三组工具按需调用，一次分析可以只用其中一组。
 
-**分析过程可以回看。** 模型根据当前问题和工具返回值决定下一步。遇到 SQL 错误或参数不匹配，执行器会把错误信息交回模型。分析受轮次和时间预算约束。
+![从分析对话到报告的执行流程，以及工具失败或证据不足时的反馈路径](docs/images/agent-flow.svg)
 
-**每轮分析由你发起。** 报告交付后停止。你可以回到同一会话，沿用已有条件继续分析，也可以换一份表重新开始。
-
-**数据去向由配置决定。** 默认使用本机 SQLite。调用远程模型时，问题、字段、筛选条件和汇总摘要等会发送给服务商。Python 计算需要单独授权。请先检查数据范围。
+| 环节 | 关键设计 |
+| --- | --- |
+| 上下文管理 | 保留当前数据、筛选条件和已有结果的引用，追问时可以复用中间表。 |
+| 工具纠错 | SQL 执行失败时，模型根据报错修改查询。修改后的 SQL 仍需通过检查。 |
+| 报告交付 | 结论可以回查对应的计算结果。本轮交付后停止，后续建议由用户发起下一轮时再执行。 |
 
 ## 文档导航
 

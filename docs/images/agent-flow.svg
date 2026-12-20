@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="748" viewBox="0 0 1120 748">
+<title>CartScope 分析流程与工具反馈</title>
+<defs><linearGradient id="navy"><stop stop-color="#242f67"/><stop offset="1" stop-color="#5154ce"/></linearGradient><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#626acf"/></marker></defs>
+<rect width="1120" height="748" rx="26" fill="#f5f7ff"/>
+<g text-anchor="middle" font-family="Microsoft YaHei, sans-serif">
+<g stroke="#626acf" stroke-width="3" fill="none" marker-end="url(#arrow)">
+<path d="M480 122V170" /><path d="M480 270V320" /><path d="M480 290H176V320" /><path d="M480 290H784V320" /><path d="M176 420V446H480V470" /><path d="M784 420V446H480V470" /><path d="M480 420V470" /><path d="M480 570V620" /><path d="M800 521H1016V221H802" stroke-dasharray="8 5"/>
+</g>
+<rect x="160" y="24" width="640" height="98" rx="18" fill="#fff" stroke="#ccd6f0"/><text x="480" y="63" fill="#1d2b56" font-size="27" font-weight="bold">分析对话</text><text x="480" y="99" fill="#536587" font-size="21">用户问题 · 当前数据 · 会话上下文</text>
+<rect x="160" y="172" width="640" height="98" rx="18" fill="url(#navy)" stroke="#ccd6f0"/><text x="480" y="211" fill="white" font-size="27" font-weight="bold">Agent Harness  ·  规划与执行</text><text x="480" y="247" fill="#ebefff" font-size="21">选择工具 · 检查参数 · 控制轮次和时间</text>
+<rect x="32" y="322" width="288" height="98" rx="18" fill="#fff" stroke="#ccd6f0"/><text x="176" y="361" fill="#1d2b56" font-size="27" font-weight="bold">SQL 查询</text><text x="176" y="397" fill="#536587" font-size="21">筛选、分组与汇总</text>
+<rect x="336" y="322" width="288" height="98" rx="18" fill="#fff" stroke="#ccd6f0"/><text x="480" y="361" fill="#1d2b56" font-size="27" font-weight="bold">表格与 Python</text><text x="480" y="397" fill="#536587" font-size="21">关联、变换与计算</text>
+<rect x="640" y="322" width="288" height="98" rx="18" fill="#fff" stroke="#ccd6f0"/><text x="784" y="361" fill="#1d2b56" font-size="27" font-weight="bold">机器学习</text><text x="784" y="397" fill="#536587" font-size="21">构造特征与比较模型</text>
+<rect x="160" y="472" width="640" height="98" rx="18" fill="#e3f7f4" stroke="#ccd6f0"/><text x="480" y="511" fill="#08685f" font-size="27" font-weight="bold">检查结果</text><text x="480" y="547" fill="#206761" font-size="21">核对工具返回值、数据来源和报告依据</text>
+<rect x="160" y="622" width="640" height="98" rx="18" fill="#1b2850" stroke="#ccd6f0"/><text x="480" y="661" fill="white" font-size="27" font-weight="bold">交付报告，结束本轮</text><text x="480" y="697" fill="#e5ecff" font-size="21">结论 · 图表 · 可追溯的明细 · 后续建议</text>
+<rect x="940" y="308" width="152" height="126" rx="15" fill="#e5e9ff"/>
+<g fill="#414da4" font-size="21"><text x="1016" y="346">调用失败或</text><text x="1016" y="377">证据不足</text><text x="1016" y="412" font-weight="bold">预算内调整</text></g></g></svg>
