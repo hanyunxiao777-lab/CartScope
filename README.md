@@ -38,13 +38,13 @@ git clone https://github.com/hanyunxiao777-lab/CartScope.git
 cd CartScope
 ```
 
-### 方式一　双击启动
+### 方式一　快速使用
 
 打开项目根目录，双击 **`start.cmd`**。首次启动会联网安装依赖，生成本地配置并自动打开[工作台](http://127.0.0.1:8765)。以后仍然双击同一个文件即可。
 
 脚本使用项目内的 `.venv`。需要公开订单时，按[下载电商数据](#下载电商数据)中的第一种方式操作。
 
-### 方式二　终端手动启动
+### 方式二　终端启动
 
 以下命令都在项目根目录执行。Python 环境可以放在项目之外。
 
@@ -111,7 +111,7 @@ CartScope 提供 [UCI Online Retail II](https://doi.org/10.24432/C5CG6D) 的下�
 
 看到 `"state": "published"` 后，重新双击 `start.cmd`。
 
-### 方式二　使用终端手动启动的用户
+### 方式二　使用终端启动的用户
 
 确认项目根目录已有 `config.ini`。在该目录打开终端，使用安装依赖时的本机 Python 或已激活的虚拟环境。
 
