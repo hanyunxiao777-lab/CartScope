@@ -63,7 +63,7 @@
 <div class="actions"><button class="primary" :disabled="busy||!!pause||!!mappingError" @click="upload">确认映射并导入</button><small>{{mappingError||'必填字段已就绪'}}</small></div></template>
 </article>
 <div v-else-if="!info||uploading" class="drop">
-<h3>{{reading?'正在识别表头…':'拖入订单与退款文件'}}</h3><p>英镑 · XLSX 或 UTF-8 CSV · 最大 100 MiB</p>
+<h3>{{reading?'正在识别表头…':'拖入订单与退款文件'}}</h3><p>XLSX 或 UTF-8 CSV · 最大 100 MiB</p>
 <button class="primary" :disabled="busy||reading||!!pause||chatBusy" @click="$refs.file.click()">选择本地文件</button>
 </div>
 <article v-if="info&&!preview&&!reading">
