@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="840" height="450" viewBox="0 0 840 450" role="img" aria-labelledby="title desc">
 <title id="title">SQL 出错后，什么时候可以再试？</title>
-<desc id="desc">查询成功后核验。首次可修复错误且有预算时，仅允许在原范围内修改一次，重新检查。违规或再失败就停止。</desc>
+<desc id="desc">查询成功后核验。可修复错误在原范围内最多改写 3 次。越权或预算耗尽时停止。</desc>
 <style>
 text{font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif;text-anchor:middle;fill:#1e304e;font-size:18px}
 .head{font-weight:bold;font-size:21px}.note{font-size:16px;fill:#415574}
@@ -24,17 +24,17 @@ text{font-family:"Microsoft YaHei","Noto Sans CJK SC",sans-serif;text-anchor:mid
 </g>
 <text x="142" y="173" class="head">查询成功</text>
 <text x="142" y="206" class="note">得到汇总结果</text>
-<text x="420" y="173" class="head">首次可修复错误</text>
+<text x="420" y="173" class="head">可修复错误</text>
 <text x="420" y="206" class="note">例如列名拼错，且还有预算</text>
 <text x="698" y="173" class="head">不能继续</text>
-<text x="698" y="206" class="note">越权、预算不足或再次失败</text>
+<text x="698" y="206" class="note">越权或已达预算上限</text>
 <rect x="19" y="287" width="246" height="108" rx="10" fill="#d9f3ed"/>
 <rect x="297" y="287" width="246" height="108" rx="10" fill="#e4e9ff"/>
 <rect x="575" y="287" width="246" height="108" rx="10" fill="#ffe8dd"/>
 <text x="142" y="322" class="head">核验结果</text>
 <text x="142" y="351">复算适用的标准金额</text>
 <text x="142" y="377">重放一致后才能引用</text>
-<text x="420" y="322" class="head">只改一次 SQL</text>
+<text x="420" y="322" class="head">最多改写 3 次</text>
 <text x="420" y="351">保留筛选条件和名单</text>
 <text x="420" y="377">重新检查并执行</text>
 <text x="698" y="322" class="head">停止本次查询</text>

@@ -83,8 +83,11 @@ class Scope(Action):
     cohort: Literal["same", "exclude", "clear"] | None = None
 
 
+SQL_REWRITE_LIMIT = 3
+
+
 class RunSQL(Action):
-    """在受限分析视图上执行一条只读聚合 SQL。错误时保持范围不变并根据反馈修正一次。"""
+    """在受限分析视图上执行一条只读聚合 SQL。遇到可修复错误时按反馈改写，保持原范围不变。"""
 
     sql: str = Field(min_length=1, max_length=6000)
     scope: Scope = Field(default_factory=Scope)
@@ -361,11 +364,24 @@ class Investigation:
             self.evidence.extend(q.evidence)
         return self.save(dict(source, diagnosis=diag, depth=source.get("depth", 0) + 1))
 
+    def request_sql_rewrite(self, action, error, elapsed_ms, remaining_steps):
+        if self.pending:
+            failures, scope, ids = self.pending
+        else:
+            failures = []
+            scope, ids = self.sql_scope(action)
+        remaining = min(SQL_REWRITE_LIMIT - len(failures), remaining_steps)
+        if remaining <= 0:
+            raise ValueError("SQL 改写次数或本轮预算已用尽，" + str(error)) from None
+        failures.append(dict(sql=action.sql, status="error", error=str(error), elapsed_ms=elapsed_ms))
+        self.pending = failures, scope, ids
+        return remaining
+
     def sql(self, action):
         if self.pending:
-            failed, p, ids = self.pending
-            if action.sql.strip() == failed["sql"].strip():
-                raise sql_lab.Rejected("修正 SQL 与首次相同，已停止")
+            failures, p, ids = self.pending
+            if any(action.sql.strip() == item["sql"].strip() for item in failures):
+                raise sql_lab.Rejected("不能重复提交已失败的 SQL")
             if action.scope.model_fields_set:
                 scope, _ = self.sql_scope(action)
                 if scope != p:
@@ -414,7 +430,7 @@ class Investigation:
                     reconciliation[name] = target
         replay = digest(read())
         check(replay == digest(rows), "两次查询不一致，请显式指定稳定排序")
-        attempts = ([self.pending[0]] if self.pending else []) + [
+        attempts = (failures if self.pending else []) + [
             dict(
                 sql=action.sql,
                 status="ok",
@@ -424,7 +440,7 @@ class Investigation:
         if self.pending:
             attempts[-1]["diff"] = list(
                 difflib.unified_diff(
-                    failed["sql"].splitlines(), action.sql.splitlines(), lineterm=""
+                    failures[-1]["sql"].splitlines(), action.sql.splitlines(), lineterm=""
                 )
             )
         self.pending = None
@@ -719,21 +735,15 @@ def investigate(db, run, emit):
         except sql_lab.Rejected as e:
             raise ValueError(str(e)) from None
         except sql_lab.Repairable as e:
-            if work.pending or state["round"] >= limit:
-                raise ValueError("SQL 纠错次数已用尽，" + str(e)) from None
-            p, ids = work.sql_scope(action)
-            failed = dict(
-                sql=action.sql,
-                status="error",
-                error=str(e),
-                elapsed_ms=round((time.monotonic() - started) * 1000),
+            remaining = work.request_sql_rewrite(
+                action, e, round((time.monotonic() - started) * 1000), limit - state["round"]
             )
-            work.pending = failed, p, ids
-            emit("repair", dict(error=str(e)))
+            emit("repair", dict(error=str(e), remaining_rewrites=remaining))
             obs = dict(
                 error=str(e),
                 schema=sql_lab.link(""),
-                instruction="仅修改 SQL，保持原范围。剩余一次机会。",
+                remaining_rewrites=remaining,
+                instruction=f"仅修改 SQL，保持原范围，不重复失败语句。还可改写 {remaining} 次。",
             )
             trace.update(error=str(e))
         except (ValueError, ValidationError) as e:
