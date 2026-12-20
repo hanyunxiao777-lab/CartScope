@@ -140,7 +140,7 @@ def cell_facts(data, index=0):
         return output
     for k in p["metrics"]:
         unit = (
-            data.get("currency", "英镑")
+            data.get("currency") or "原币"
             if k in MONEY
             else {"customers": "人", "orders": "单", "units": "件"}[k]
         )
@@ -191,7 +191,7 @@ def cell_facts(data, index=0):
                 add(
                     k,
                     data["diagnosis"][k],
-                    data.get("currency", "英镑"),
+                    data.get("currency") or "原币",
                     label,
                     {
                         "cancel_effect": "基期取消金额 − 本期取消金额",

@@ -7,7 +7,7 @@ window.BudgetReview={
    selected(){return this.choice==='auto'?this.group.picks[this.limit]:this.choice},
    rows(){
      return Object.keys(this.group.windows[this.day]).map(name=>{
-       const windows=Object.entries(this.group.windows).map(([d,r])=>({...r[name],d,dh:r[name].hits-r.X.hits,da:(r[name].amount??r[name].gbp)-(r.X.amount??r.X.gbp)}))
+       const windows=Object.entries(this.group.windows).map(([d,r])=>({...r[name],d,dh:r[name].hits-r.X.hits,da:r[name].amount-r.X.amount}))
        const sum=k=>windows.reduce((n,r)=>n+r[k],0)
        return {name,windows,x:sum('recall_pp')/windows.length,y:sum('share_pp')/windows.length,worst:Math.min(...windows.map(r=>r.recall_pp)),hits:sum('hits'),dh:sum('dh'),da:sum('da')}
      }).sort((a,b)=>b.y-a.y)
@@ -65,13 +65,13 @@ window.BudgetReview={
  <tbody><tr v-for="r in picked.windows"><td><button :class="{active:r.d===day}" @click="$emit('window',r.d)">{{r.d}}</button></td><td>{{r.k}} / {{r.hits}}</td><td>{{fmt(r.recall_pp)}} {{r.recall_pp < -limit?'超限':''}}</td><td>{{fmt(r.share_pp)}} {{r.fallback?'已回退':''}}</td></tr></tbody></table></div>
  <p v-if="ci?.share && ci?.recall">95% 区间 · 金额 {{ci.share.map(fmt).join(' 至 ')}} pp，复购 {{ci.recall.map(fmt).join(' 至 ')}} pp</p>
  <small v-else>该策略未单独估计区间。</small>
- <p>选中窗口覆盖 {{(group.windows[day][selected].amount??group.windows[day][selected].gbp).toLocaleString('zh-CN')}} {{currency}}，基准 {{(group.windows[day].X.amount??group.windows[day].X.gbp).toLocaleString('zh-CN')}} {{currency}}。</p>
+ <p>选中窗口覆盖 {{group.windows[day][selected].amount.toLocaleString('zh-CN')}} {{currency}}，基准 {{group.windows[day].X.amount.toLocaleString('zh-CN')}} {{currency}}。</p>
  <small>value 按预期金额排序，log 将金额对数加入复购评分，cap 限制预测复购损失。结果按实际复购逐期核验。</small>
  </div></div>
  <details v-if="segment" class="live-panel"><summary>{{day}} · {{selected}} 与基准的分群差异</summary>
  <div class="lab-scroll"><table class="heat"><thead><tr><th>客户群</th><th>候选</th><th>入选变化</th><th>命中变化</th><th>金额变化 · {{currency}}</th></tr></thead>
  <tbody><tr v-for="(r,key) in segment.groups"><td>{{({one:'一单',two_four:'二至四单',five_plus:'五单以上',cancel:'有取消记录',top_spend:'消费前 20%'})[key]}}</td>
- <td>{{r.n}}</td><td>{{r.k[2]}}</td><td>{{r.hits[2]}}</td><td>{{fmt((r.amount??r.gbp)[2])}}</td></tr></tbody></table></div>
+ <td>{{r.n}}</td><td>{{r.k[2]}}</td><td>{{r.hits[2]}}</td><td>{{fmt(r.amount[2])}}</td></tr></tbody></table></div>
  <small>使用同一全局名单。取消和高消费客户可能与其他组重叠。<span v-if="segment.without_largest_pp!=null">剔除当期最大客户金额后，金额覆盖差 {{fmt(segment.without_largest_pp)}} pp。</span></small></details>
  <details class="live-panel"><summary>六个候选模型 · 30 轮集成 · {{report.fits}} 次拟合 · {{report.elapsed.toFixed(1)}} 秒</summary>
  <div v-for="(w,name) in report.weights" class="lab-bar"><span>{{({X:'XGBoost',G:'LightGBM',L:'逻辑回归'})[name[0]]}} · {{name.endsWith('extended')?45:17}} 项</span><div><i :style="{width:w*100+'%'}"></i></div>{{(w*100).toFixed(1)}}%</div>

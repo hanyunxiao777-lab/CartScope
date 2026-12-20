@@ -346,8 +346,7 @@ def _run(db, run, emit):
 
 
 def conclusion(data):
-    # Legacy reports did not store currency. Restore their exact text for export verification.
-    currency = data.get("currency", "英镑")
+    currency = data.get("currency") or "原币"
     rows = data["rows"]
     if not rows:
         return "所选范围没有交易记录。"
