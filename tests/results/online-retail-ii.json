@@ -1,0 +1,28 @@
+{
+  "dataset": "Chen, D. (2012). Online Retail II",
+  "doi": "10.24432/C5CG6D",
+  "mode": "local_rules",
+  "rows": {
+    "raw": 1067371,
+    "removed": 22523,
+    "isolated": 6030,
+    "sale": 1019654,
+    "cancel": 19164,
+    "anonymous": 229327,
+    "within_sheet": 12133
+  },
+  "source_hash": "bcbe73b35f5b7babf197fb0cb983a11f5d9ff929078d4aa53d171b1f2df2e980",
+  "checks": 52,
+  "report": {
+    "question": "英国2011年11月净销售额环比",
+    "currency": "GBP",
+    "current": "1282805.78",
+    "previous": "877438.19",
+    "difference": "405367.59",
+    "change_percent": "46.20",
+    "verified": true,
+    "facts": 4,
+    "queries": 1,
+    "report_saved": true
+  }
+}
