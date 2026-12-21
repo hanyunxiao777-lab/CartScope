@@ -4,7 +4,7 @@ const app=Vue.createApp({
  data:()=>({providerId:'',casePage:0,caseFilter:"",caseOpen:false,caseBusy:false,caseData:{items:[]},caseTitle:'',caseText:'',caseQuery:'',caseHits:[],caseMsg:'',mlQuestion:'',chatBusy:false,pins:[],chatHistory:readChats(),chatKey:0,chatFile:null,tabs:['数据管理','分析对话','复购策略','经营概览','策略实验室'],
  toolStart:'',toolEnd:'',knowledgeRows:[],noteType:"定义",noteTerm:"",noteText:"",tab:1,drawer:false,sources:[],blending:false,prepared:null,provenance:null,sourceSerial:0,generic:false,fileSerial:0,uploading:false,preview:null,mapping:{},pendingFile:null,reading:false,inspectTab:0,searching:false,filter:'',draft:'',panel:'图表',sessionSeq:0,scoreSeq:0,customer:'',proofIndex:0,
  starters:['哪些字段缺失较多？','比较各组的主要指标。','查找异常值并说明判断依据。'],retailStarters:['英国上月净销售额为什么下降？','按商品看上月净额前十','首购客户留存'],cfg:{},info:null,people:null,profile:null,versions:[],v:'',sid:'',turns:[],histories:[],parent:'',question:'',pause:null,
- retryId:'',trace:[],status:'',busy:false,error:'',allow:false,out:null,proof:null,offset:0,rid:'',experiment:null,expID:'',
+ failureTurn:null,retryId:'',trace:[],status:'',busy:false,error:'',allow:false,out:null,proof:null,offset:0,rid:'',experiment:null,expID:'',
  windowKey:'2011-09-01',budget:20,model:'X1',compare:'L1',simulation:null,forecast:'',cancelled:false,
  prompts:['英国上月净销售额为什么下降？','还是这五家，按周看','按商品看上月净额前十','首购客户留存']}),
  computed:{
@@ -174,7 +174,7 @@ const app=Vue.createApp({
   async job(path,body,existing=''){
    if(this.busy)throw Error('请先等待当前操作完成')
    if(this.pause&&!path.endsWith('/resume'))throw Error('请先在经营问数中确认或停止当前分析')
-   this.tracking=path.startsWith('/runs');if(this.tracking){this.mobilePane='chat';this.tail()}
+   this.tracking=path.startsWith('/runs');if(this.tracking){this.failureTurn=null;this.mobilePane='chat';this.tail()}
    this.error='';this.busy=true;this.status='正在提交';this.pause=null;this.rid='';this.trace=[]
    try{
     const run_id=existing||(await this.req(path,body)).run_id
@@ -184,6 +184,12 @@ const app=Vue.createApp({
       if(this.rid===run_id){this.trace.push(label+' '+(this.toolName(x.tool)||x.dimension||x.model||x.rows||''));this.tail()}
     },this.req)
     if(r.status==='needs_input'){this.pause=r;return null}
+    if(r.task==='ask'&&(r.failure_report||r.status==='failed')){
+     const turn=this.turns.find(t=>t.id===run_id)||this.turns.find(t=>t.id===this.retryId)
+     this.retryId=run_id
+     this.showFailure({id:run_id,question:this.submitted||turn?.question||this.question||'本轮分析',failure_report:r.failure_report})
+     return null
+    }
     if(r.status==='cancelled')return null
     if(!['succeeded','empty'].includes(r.status)){if(r.task==='ask')this.retryId=run_id;throw Error(r.error||'运行中断，请重试')}
     return r
@@ -192,7 +198,7 @@ const app=Vue.createApp({
      finally{this.tracking=this.busy=false;this.submitted='';this.tail()}
    }
   },
-  async stop(){if(this.rid)await this.req('/runs/'+this.rid+'/cancel',{});this.pause=null;if(this.sid&&!this.busy)await this.refreshThread()},
+  async stop(){if(this.rid)await this.req('/runs/'+this.rid+'/cancel',{});this.pause=null;if(this.sid&&!this.busy){await this.refreshThread();const t=this.turns.at(-1);if(t?.failure_report)this.showFailure(t)}},
   async imported(r){if(!r)return;await this.reload();this.v=r.import_id;await this.choose()},
   prepareSources(){this.blending=true;this.generic=true;this.prepared=null;this.provenance=null;this.sourceSerial++},
   onPrepared(file,meta){this.prepared=file;this.provenance=meta;this.fileSerial++},
@@ -243,7 +249,7 @@ const app=Vue.createApp({
    if(seq!==this.sessionSeq)return
    this.sid=id;this.turns=turns;this.question=this.error='';this.allow=false;this.out=null
    const latest=turns.at(-1)
-   this.retryId=['failed','interrupted'].includes(latest?.status)?latest.id:''
+   this.retryId=['failed','interrupted','cancelled'].includes(latest?.status)?latest.id:''
    this.parent=saved?.view.turn||this.completed.at(-1)?.id||'';this.pause=null
    this.go(1);this.tail()
    const paused=turns.filter(t=>t.status==='needs_input').at(-1)
@@ -256,6 +262,7 @@ const app=Vue.createApp({
     await this.shown(await this.job('/runs',null,latest.id))
     return
    }
+   if(!saved&&(latest?.failure_report||latest?.status==='failed')){this.showFailure(latest);return}
    await this.view(saved?.view.offset||0,saved)
    this.mobilePane=this.parent&&!this.pause?'report':'chat';this.tail()
   },
@@ -265,6 +272,10 @@ const app=Vue.createApp({
    if(!confirm('删除本会话和关联的 '+preview.affected.length+' 次运行、'+preview.reports+' 份保存的报告？'))return
    await this.req(path+'?confirm=true',undefined,'DELETE')
    await this.reload();await this.choose()
+  },
+  showFailure(turn){
+   this.resetSheet();this.out=null;this.failureTurn=turn;this.mobilePane='report'
+   this.$nextTick(()=>{if(this.$refs.paper)this.$refs.paper.scrollTop=0})
   },
   async retryTurn(){await this.shown(await this.job('/runs/'+this.retryId+'/retry',{}))},
   async localTool(method,title){
@@ -337,6 +348,7 @@ app.component('overview',Overview)
 app.config.errorHandler=(e,vm)=>{if(vm)vm.$root.error=e.message;else console.error(e)}
 app.component('ml-lab', window.MLLab || {template:'<p>策略实验室需要新版静态资源，请重启本地 API 服务后刷新。</p>'})
 if(typeof tableExplorer!=='undefined')app.component('table-explorer',tableExplorer)
+app.component('failure-report',FailureReport)
 app.component('chat-studio',ChatStudio)
 app.component('model-picker',{
  props:['value','disabled','table'],emits:['change'],

@@ -10,8 +10,69 @@
         "type": "object"
       },
       "result_fields": {
+        "$defs": {
+          "Distribution": {
+            "additionalProperties": false,
+            "properties": {
+              "column": {
+                "minimum": 0,
+                "title": "Column",
+                "type": "integer"
+              },
+              "valid": {
+                "minimum": 0,
+                "title": "Valid",
+                "type": "integer"
+              },
+              "distinct": {
+                "minimum": 0,
+                "title": "Distinct",
+                "type": "integer"
+              },
+              "quartile_skew": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Quartile Skew"
+              },
+              "outside_fences": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Outside Fences"
+              }
+            },
+            "required": [
+              "column",
+              "valid",
+              "distinct"
+            ],
+            "title": "Distribution",
+            "type": "object"
+          }
+        },
         "additionalProperties": false,
         "properties": {
+          "distribution": {
+            "items": {
+              "$ref": "#/$defs/Distribution"
+            },
+            "title": "Distribution",
+            "type": "array"
+          },
           "ref": {
             "exclusiveMinimum": 0,
             "title": "Ref",
@@ -67,8 +128,69 @@
         "type": "object"
       },
       "result_fields": {
+        "$defs": {
+          "Distribution": {
+            "additionalProperties": false,
+            "properties": {
+              "column": {
+                "minimum": 0,
+                "title": "Column",
+                "type": "integer"
+              },
+              "valid": {
+                "minimum": 0,
+                "title": "Valid",
+                "type": "integer"
+              },
+              "distinct": {
+                "minimum": 0,
+                "title": "Distinct",
+                "type": "integer"
+              },
+              "quartile_skew": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Quartile Skew"
+              },
+              "outside_fences": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Outside Fences"
+              }
+            },
+            "required": [
+              "column",
+              "valid",
+              "distinct"
+            ],
+            "title": "Distribution",
+            "type": "object"
+          }
+        },
         "additionalProperties": false,
         "properties": {
+          "distribution": {
+            "items": {
+              "$ref": "#/$defs/Distribution"
+            },
+            "title": "Distribution",
+            "type": "array"
+          },
           "ref": {
             "exclusiveMinimum": 0,
             "title": "Ref",
@@ -118,13 +240,14 @@
     "Aggregate": {
       "input": {
         "additionalProperties": false,
-        "description": "按一个类别或日期列聚合。count按行计数。",
+        "description": "按类别、数值区间或日期聚合。连续列分组提供递增 cuts，默认右闭，二元数值平均值即正例占比。op=metrics 一次计算 requirements.metrics 的全部基表指标，保留总体与条件，不修改表。",
         "properties": {
           "op": {
             "enum": [
               "sum",
               "mean",
-              "count"
+              "count",
+              "metrics"
             ],
             "title": "Op",
             "type": "string"
@@ -148,6 +271,19 @@
             ],
             "title": "Period",
             "type": "string"
+          },
+          "cuts": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 32,
+            "title": "Cuts",
+            "type": "array"
+          },
+          "right_closed": {
+            "default": true,
+            "title": "Right Closed",
+            "type": "boolean"
           }
         },
         "required": [
@@ -173,6 +309,40 @@
             "minimum": 0,
             "title": "Groups",
             "type": "integer"
+          },
+          "input_scope": {
+            "default": "current_frame",
+            "title": "Input Scope",
+            "type": "string"
+          },
+          "scope_rows": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scope Rows"
+          },
+          "group_sizes": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Group Sizes"
           }
         },
         "required": [
@@ -317,7 +487,7 @@
     "GenerateFeatures": {
       "input": {
         "additionalProperties": false,
-        "description": "仅在训练分区拟合特征构造规则，预览衍生特征及跳过原因。",
+        "description": "在完成关联后锁定训练分区，拟合特征，开放训练子集给 Python；此后不可变更切分或原表。",
         "properties": {
           "target": {
             "default": -1,
@@ -461,9 +631,24 @@
             "title": "Deep",
             "type": "boolean"
           },
+          "min_recall": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Min Recall"
+          },
           "objective": {
             "default": "default",
             "enum": [
+              "precision",
               "default",
               "recall",
               "profit",
@@ -522,6 +707,19 @@
       "result_fields": {
         "additionalProperties": false,
         "properties": {
+          "field_contrast": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Field Contrast"
+          },
           "ref": {
             "exclusiveMinimum": 0,
             "title": "Ref",
@@ -578,9 +776,17 @@
           "charts": {
             "items": {
               "enum": [
+                "fields",
                 "comparison",
                 "importance",
-                "diagnostic"
+                "diagnostic",
+                "error_distribution",
+                "items",
+                "stats0",
+                "stats1",
+                "stats2",
+                "stats3",
+                "stats4"
               ],
               "type": "string"
             },
@@ -649,6 +855,20 @@
             "title": "Deep",
             "type": "boolean"
           },
+          "min_recall": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0,
+                "maximum": 1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Min Recall"
+          },
           "objective": {
             "enum": [
               "recall",
@@ -710,6 +930,19 @@
       "result_fields": {
         "additionalProperties": false,
         "properties": {
+          "field_contrast": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Field Contrast"
+          },
           "ref": {
             "exclusiveMinimum": 0,
             "title": "Ref",
@@ -766,9 +999,17 @@
           "charts": {
             "items": {
               "enum": [
+                "fields",
                 "comparison",
                 "importance",
-                "diagnostic"
+                "diagnostic",
+                "error_distribution",
+                "items",
+                "stats0",
+                "stats1",
+                "stats2",
+                "stats3",
+                "stats4"
               ],
               "type": "string"
             },
@@ -839,6 +1080,19 @@
       "result_fields": {
         "additionalProperties": false,
         "properties": {
+          "field_contrast": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Field Contrast"
+          },
           "ref": {
             "exclusiveMinimum": 0,
             "title": "Ref",
@@ -895,9 +1149,17 @@
           "charts": {
             "items": {
               "enum": [
+                "fields",
                 "comparison",
                 "importance",
-                "diagnostic"
+                "diagnostic",
+                "error_distribution",
+                "items",
+                "stats0",
+                "stats1",
+                "stats2",
+                "stats3",
+                "stats4"
               ],
               "type": "string"
             },
@@ -1114,8 +1376,78 @@
     },
     "BuildVisualization": {
       "input": {
+        "$defs": {
+          "Design": {
+            "additionalProperties": false,
+            "properties": {
+              "style": {
+                "default": "auto",
+                "enum": [
+                  "auto",
+                  "bar",
+                  "line",
+                  "dot",
+                  "table",
+                  "scatter",
+                  "histogram",
+                  "heatmap"
+                ],
+                "title": "Style",
+                "type": "string"
+              },
+              "columns": {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 8,
+                "title": "Columns",
+                "type": "array"
+              },
+              "bins": {
+                "default": 12,
+                "maximum": 50,
+                "minimum": 2,
+                "title": "Bins",
+                "type": "integer"
+              },
+              "method": {
+                "default": "pearson",
+                "enum": [
+                  "pearson",
+                  "spearman"
+                ],
+                "title": "Method",
+                "type": "string"
+              },
+              "order": {
+                "default": "source",
+                "enum": [
+                  "source",
+                  "ascending",
+                  "descending"
+                ],
+                "title": "Order",
+                "type": "string"
+              },
+              "title": {
+                "default": "",
+                "maxLength": 60,
+                "title": "Title",
+                "type": "string"
+              },
+              "rationale": {
+                "default": "",
+                "maxLength": 160,
+                "title": "Rationale",
+                "type": "string"
+              }
+            },
+            "title": "Design",
+            "type": "object"
+          }
+        },
         "additionalProperties": false,
-        "description": "为已取得的结果构造图表序列。",
+        "description": "依据问题与结果选择序列和呈现方案。用 plan 指定形式、排序、标题和设计理由。无需填数值。",
         "properties": {
           "ref": {
             "minimum": 1,
@@ -1123,14 +1455,25 @@
             "type": "integer"
           },
           "view": {
-            "default": "comparison",
+            "default": "auto",
             "enum": [
+              "auto",
               "comparison",
               "importance",
-              "diagnostic"
+              "diagnostic",
+              "error_distribution",
+              "items",
+              "stats0",
+              "stats1",
+              "stats2",
+              "stats3",
+              "stats4"
             ],
             "title": "View",
             "type": "string"
+          },
+          "plan": {
+            "$ref": "#/$defs/Design"
           }
         },
         "required": [
@@ -1140,13 +1483,86 @@
         "type": "object"
       },
       "result_fields": {
+        "$defs": {
+          "PlotReview": {
+            "additionalProperties": false,
+            "properties": {
+              "complete": {
+                "exclusiveMinimum": 0,
+                "title": "Complete",
+                "type": "integer"
+              },
+              "omitted": {
+                "minimum": 0,
+                "title": "Omitted",
+                "type": "integer"
+              },
+              "sampled": {
+                "title": "Sampled",
+                "type": "boolean"
+              },
+              "overlapping_points": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Overlapping Points"
+              },
+              "empty_bins": {
+                "anyOf": [
+                  {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Empty Bins"
+              }
+            },
+            "required": [
+              "complete",
+              "omitted",
+              "sampled"
+            ],
+            "title": "PlotReview",
+            "type": "object"
+          }
+        },
         "additionalProperties": false,
         "properties": {
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/PlotReview"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "view": {
             "enum": [
+              "fields",
               "comparison",
               "importance",
-              "diagnostic"
+              "diagnostic",
+              "error_distribution",
+              "items",
+              "stats0",
+              "stats1",
+              "stats2",
+              "stats3",
+              "stats4"
             ],
             "title": "View",
             "type": "string"

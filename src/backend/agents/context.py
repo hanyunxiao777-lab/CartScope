@@ -284,6 +284,40 @@ def summarize_actions(tail):
     return [summary, *tail[cut:]]
 
 
+def compact_packet(packet):
+    """Keep constraints and references intact. Avoid repeating the same facts."""
+    if packet.get("goals"):
+        for field in ("requirements", "completion"):
+            if isinstance(packet.get(field), dict):
+                packet[field].pop("objectives", None)
+                packet[field].pop("dependencies", None)
+    if packet.get("data_scope"):
+        packet.pop("active_frame", None)
+    for key in ("prior_returns", "returns", "local_history", "evidence_review"):
+        if not packet.get(key):
+            packet.pop(key, None)
+    return packet
+
+
+def trim_workspace(packet):
+    """Keep original instructions, permissions, active schema, evidence IDs and latest feedback."""
+    if "workspace_state" not in packet:
+        return False
+    for key in ("prior_returns", "task_ledger", "evidence_review", "distribution", "previous_suggestions", "history_note"):
+        if key in packet:
+            del packet[key]
+            return True
+    for fact in packet["workspace_state"].get("facts", {}).values():
+        if "fields" in fact:
+            del fact["fields"]
+            return True
+    for result in packet.get("results", []):
+        if "facts" in result and result.get("task") == "profile":
+            del result["facts"]
+            return True
+    return False
+
+
 def fit(messages, tools, limit):
     schema = cost([convert_to_openai_tool(t) for t in tools])
 
@@ -303,6 +337,8 @@ def fit(messages, tools, limit):
     current = json.loads(messages[1].content)
     history = current.pop("history", [])
     raw_size = cost(history) + cost(current)
+    if current.get("goals"):
+        current = compact_packet(current)
     history = summarize(history)
     current = concise_groups(current)
     original_tail = list(messages[2:])
@@ -313,6 +349,15 @@ def fit(messages, tools, limit):
         budget = limit - schema - size(messages[0]) - sum(map(size, tail)) - 64
         if budget >= cost(current) + 24:
             break
+        # Under pressure discard older detail before shrinking the active schema.
+        reduced = False
+        for key in ("local_history", "prior_returns", "returns", "task_ledger", "evidence", "results"):
+            if current.get("goals") and isinstance(current.get(key), list) and len(current[key]) > 1:
+                current[key] = current[key][:-1] if key == "results" else current[key][1:]
+                reduced = True
+                break
+        if reduced:
+            continue
         # Avoid repeating wide field names when schema and latest feedback compete.
         py = current.get("python_context")
         if py and py.get("layout", [])[:2] == ["id", "name"]:
@@ -324,7 +369,7 @@ def fit(messages, tools, limit):
             continue
         # Compact the redundant review before dropping linked observations.
         review = current.get("evidence_review")
-        if review and len(review["current_refs"]) > 2:
+        if review and len(review.get("current_refs", [])) > 2:
             review["current_refs"] = review["current_refs"][
                 len(review["current_refs"]) // 2 :
             ]
@@ -335,6 +380,8 @@ def fit(messages, tools, limit):
             while n < len(tail) and tail[n].type == "tool":
                 n += 1
         if len(tail) <= n:
+            if trim_workspace(current):
+                continue
             raise ValueError("模型输入预算不足以容纳当前问题及最新工具反馈")
         del tail[:n]
         old += 1

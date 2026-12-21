@@ -6,7 +6,7 @@ from ..datasets.tables import describe
 
 
 class TransformFrame(BaseModel):
-    """按字段名组合配方，激活新版本。base省略沿用当前，0原始，空steps切回指定版本。source=0主表，1至4辅表。join以主表x匹配source的唯一非空y，可先在辅表聚合。pivot以x为行、y为列、pivot_value为度量、reducer聚合、out为前缀。group_share/group_delta以[x,*by]联合分组计算y占比或距均值差。算术x op y写入out。"""
+    """按字段名组合配方，激活新版本。base省略沿用当前，0原始，空steps切回指定版本。source=0主表，1至4辅表。join以主表x匹配source的唯一非空y，可先在辅表聚合。pivot以x为行、y为列、pivot_value为度量、reducer聚合、out为前缀。group_share/group_delta以[x,*by]联合分组计算y占比或距均值差。算术x op y写入out，y必须为列名。distinct按x统计y的不同值数，去重行用unique。join后右表非键列前缀为out或T{source}_。"""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     base: int | None = Field(None, ge=0)
@@ -63,6 +63,24 @@ class FrameLab:
         self.memo = {}
         self.cost = 0
 
+    def scope(self):
+        """Only expose sanitized schema and row counts along the active ancestry."""
+        version = self.current
+        path = []
+        while version:
+            entry = self.logs[version]
+            parent = entry["parent"]
+            offset = len(self.logs.get(parent, {}).get("steps", []))
+            path.append(dict(version=version, parent=parent, rows=len(self.frames[version][0]),
+                             operations=[s["op"] for s in entry["steps"][offset:]],
+                             joins=[{k: audit[k] for k in ("matched", "unmatched") if k in audit}
+                                    for audit in entry["audit"] if audit["op"] == "join"]))
+            version = parent
+        root = self.frames[0][0]
+        return dict(root_rows=len(root), root_fields=list(root)[:48], active=self.current,
+                    active_rows=len(self.frames[self.current][0]), lineage=path[::-1],
+                    restore="TransformFrame(base=版本号, steps=[])，0 为本轮基表")
+
     def apply(self, work, action, restore_id=None):
         from ..analysis.discovery import PRIVATE, SENSITIVE
 
@@ -102,7 +120,7 @@ class FrameLab:
                     OverflowError,
                     ValueError,
                 ) as exc:
-                    msg = str(exc) if isinstance(exc, RecipeError) else "请核对字段与类型"
+                    msg = str(exc) if isinstance(exc, RecipeError) else f"{type(exc).__name__}，请核对字段类型与运算"
                     raise ValueError(f"第{i}步 {s.op}：{msg}") from None
             cost = sum(
                 t.size for t, old in zip(tables, self.frames[parent]) if t is not old
@@ -114,7 +132,13 @@ class FrameLab:
         if fresh:
             df = tables[0].astype("string")
             roles = [describe(c, df[c])["role"] for c in df]
+            for i in work.req.join_keys:
+                key_name = selection(self.original[0], self.original[1]).get(work.raw.columns[i])
+                if key_name in df:
+                    roles[df.columns.get_loc(key_name)] = "标识"
             for i in self.original[2].get("categorical", []):
+                if i in work.req.join_keys:
+                    continue
                 name = work.raw.columns[i]
                 if name in df:
                     roles[df.columns.get_loc(name)] = "类别"

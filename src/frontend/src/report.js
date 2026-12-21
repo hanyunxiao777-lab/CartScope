@@ -84,6 +84,7 @@ const splitWorkbench={
   },
   tail(){this.$nextTick(()=>{const feed=this.$refs.feed;if(feed)feed.scrollTop=feed.scrollHeight})},
   resetSheet(){
+   this.failureTurn=null
    this.compareRequest++;this.loadIndex++
    this.submitted=this.savedTitle=this.baseline=this.metric=this.chart=this.proofTurn=''
    this.comparison=null;this.comparisonOffset=this.proofIndex=0
@@ -147,6 +148,7 @@ const splitWorkbench={
    }
   },
   async view(n=0,saved=null){
+   this.failureTurn=null
    const id=this.parent,seq=++this.loadIndex
    const state=saved?.view
    this.offset=n;this.proof=this.people=this.profile=this.out=this.comparison=null

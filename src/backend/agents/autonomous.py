@@ -7,8 +7,8 @@ import time
 from typing import Literal, TypedDict
 
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
-from langchain_openai import ChatOpenAI
-from .harness import ExecutionLoop
+from .model_gateway import llm
+from .policy import ExecutionLoop, Limits
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..agents.retail_prompt import RETAIL_CONTEXT
@@ -83,9 +83,6 @@ class Scope(Action):
     cohort: Literal["same", "exclude", "clear"] | None = None
 
 
-SQL_REWRITE_LIMIT = 3
-
-
 class RunSQL(Action):
     """在受限分析视图上执行一条只读聚合 SQL。遇到可修复错误时按反馈改写，保持原范围不变。"""
 
@@ -153,39 +150,6 @@ TOOLS = {
         Finish,
     )
 }
-
-
-def llm(cfg, key):
-    options = {}
-    custom = getattr(cfg, "connection_key", None) is not None
-    local = not custom and (cfg.using_local or cfg.endpoint == cfg.local_endpoint)
-    thinking = local and cfg.local_thinking
-    if local or custom:
-        import httpx
-
-        client = httpx.Client(trust_env=False, follow_redirects=False)
-        if thinking:
-            from ..agents.thinking_time import ThinkingClock
-            client.thinking_clock = clock = ThinkingClock()
-            client.event_hooks["request"].append(clock.start)
-            client.event_hooks["response"].append(clock.wrap)
-            options["streaming"] = True
-        options["http_client"] = client
-    return ChatOpenAI(
-        **options,
-        model=cfg.model,
-        api_key=key,
-        base_url=cfg.endpoint,
-        temperature=0,
-        max_retries=0,
-        timeout=cfg.tool_timeout,
-        use_responses_api=False,
-        extra_body=(
-            {"chat_template_kwargs": {"enable_thinking": thinking}}
-            if local and cfg.model.casefold().startswith("qwen")
-            else None if local or custom else {"thinking": {"type": "disabled"}}
-        ),
-    )
 
 
 def preview(data):
@@ -370,7 +334,7 @@ class Investigation:
         else:
             failures = []
             scope, ids = self.sql_scope(action)
-        remaining = min(SQL_REWRITE_LIMIT - len(failures), remaining_steps)
+        remaining = min(Limits.for_config(self.db.cfg).sql_rewrites - len(failures), remaining_steps)
         if remaining <= 0:
             raise ValueError("SQL 改写次数或本轮预算已用尽，" + str(error)) from None
         failures.append(dict(sql=action.sql, status="error", error=str(error), elapsed_ms=elapsed_ms))
@@ -629,6 +593,7 @@ def investigate(db, run, emit):
     from ..agents.harness import Harness
     from ..agents.tool_protocol import ProtocolError
     team = Harness(run, emit, cfg)
+    team.route = "sql"
     limit = team.limits.sql_steps
     messages = [
         SystemMessage(content=PROMPT + POLICY + f"本轮非终止调用上限 {limit} 次。"),
@@ -646,14 +611,24 @@ def investigate(db, run, emit):
         for ref, record in work.results.items():
             if ref not in team.workspace.cards:
                 team.workspace.publish(ref, "Recall", record, dict(ref=ref, **preview(record)))
+        team.current["sql_repair"] = bool(work.pending)
+        if work.pending and team.pending_job is None:
+            # Checkpoints restore the locked SQL repair scope before model re-entry.
+            from .protocols import Assignment
+            team.pending_job = team.assign_task(Assignment(
+                role="preparation", goal="修复已挂起的只读查询",
+                acceptance="原筛选范围内的有效查询结果"), None)
         before = team.requests
         try:
             msg = team.select(model, messages, available, cfg, work.usage,
-                              work.remaining, limit - i)
+                              work.remaining, limit - i, cfg.using_local)
         except ProtocolError as exc:
             if work.pending or i >= limit:
                 raise ValueError("无效委派") from None
-            emit("tool_repair", {"hint":str(exc)})
+            event = team.recover(team.active_operation, exc.code, handoff=True)
+            if event["action"] == "stop":
+                raise ValueError("SQL 规划反复失败") from None
+            emit("tool_repair", {"hint": str(exc), "recovery": event})
             messages.append(HumanMessage(content=str(exc)))
             return {"round":i + max(1, team.requests-before)}
         i += team.requests - before - 1
@@ -684,6 +659,8 @@ def investigate(db, run, emit):
             raise ValueError("已达单轮工具调用上限")
         if name not in TOOLS:
             raise ValueError("模型选择了未注册的工具")
+        team.authorize(name)
+        team.budget.charge_tool()
         emit("tool", dict(tool=name, index=state["round"]))
         trace = dict(tool=name, step=state["round"])
         work.trace.append(trace)
@@ -711,7 +688,7 @@ def investigate(db, run, emit):
                 work.usage["duplicates"] = work.usage.get("duplicates", 0) + 1
                 obs = dict(obs, repeated="已复用，请换调查方向或提交已有证据")
             else:
-                obs = team.execute(name, lambda: work.dispatch(action))
+                obs = team.execute(name, lambda: work.dispatch(action), arguments=call["args"])
                 ref = obs.get("ref")
                 if ref in work.results:
                     team.workspace.publish(ref, name, work.results[ref], obs,
@@ -765,6 +742,12 @@ def investigate(db, run, emit):
             else:
                 raise
             trace["error"] = obs
+        if not work.pending:
+            event = team.recover(name, "execution_error" if "error" in obs or "invalid" in obs else None,
+                                 evidence=None if trace.get("cached") or not obs.get("ref") else digest(obs),
+                                 signature=digest([name, call["args"]]))
+            if event and event["action"] == "stop":
+                raise ValueError("SQL 分析未取得新证据")
         work.remaining()
         trace["elapsed_ms"] = round((time.monotonic() - started) * 1000)
         emit("observe", dict(tool=name, rows=obs.get("count")))

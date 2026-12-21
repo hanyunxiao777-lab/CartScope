@@ -43,7 +43,7 @@ def thread(db, sid):
             runs.c.payload,
             runs.c.status,
             runs.c.parent,
-            runs.c.error,
+            runs.c.error, runs.c.reply,
             claim.label("claim"),
         )
         .outerjoin(results, results.c.id == runs.c.id)
@@ -89,6 +89,7 @@ def thread(db, sid):
                 parent=r.parent,
                 claim=r.claim,
                 error=r.error,
+                failure_report=(r.reply or {}).get("failure_report"),
                 steps=traces[r.id],
                 answers=r.payload.get("answers", {}),
                 hosted=bool(r.payload.get("allow_hosted")),

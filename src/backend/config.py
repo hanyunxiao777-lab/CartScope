@@ -76,7 +76,7 @@ class Settings:
     history: int
     parallel: int
     log_level: str
-    context_budget: int = 24576
+    context_budget: int = 32768
     experiment_fits: int = 120
     experiment_limit: int = 5
     experiment_seconds: int = 120
@@ -88,9 +88,10 @@ class Settings:
     combination_cap: int = 20
     validation_cap: int = 5
     family_cap: int = 3
-    local_model: str = "qwen3.5-9b-mtp"
-    local_endpoint: str = "http://127.0.0.1:8089/v1"
+    local_model: str = "gemma-4-26b-a4b-ud-q3_k_m"
+    local_endpoint: str = "http://127.0.0.1:8091/v1"
     local_key_env: str = ""
+    local_tool_protocol: str = "auto"
     local_thinking: bool = True
     using_local: bool = False
     harness: dict = field(default_factory=dict)
@@ -107,6 +108,7 @@ class Settings:
             or url.username is not None
             or url.query
             or url.fragment
+            or self.local_tool_protocol not in {"auto", "native", "json"}
             or not self.local_model
         ):
             raise ValueError("请检查 local_llm 的模型名和本机回环地址")
@@ -157,7 +159,7 @@ class Settings:
                 2048,
                 int(
                     os.getenv(
-                        "DATAPILOT_CONTEXT_BUDGET", base.getint("context_budget", 24576)
+                        "DATAPILOT_CONTEXT_BUDGET", base.getint("context_budget", 32768)
                     )
                 ),
             ),
@@ -184,5 +186,6 @@ class Settings:
                 "local_llm", "base_url", fallback=cls.local_endpoint
             ).rstrip("/"),
             local_key_env=c.get("local_llm", "api_key_env", fallback=""),
+            local_tool_protocol=c.get("local_llm", "tool_protocol", fallback="auto"),
             local_thinking=c.getboolean("local_llm", "thinking", fallback=True),
         )

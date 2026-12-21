@@ -524,15 +524,23 @@ def supervise(df, opt, x, y, parts, kinds, derived, task, result, planner=None):
             [f"P{q}", float(np.percentile(errors, q))] for q in (25, 50, 75, 90, 95)
         ]
         result["diagnostic_title"] = "测试集绝对误差分位数"
+        result["error_distribution"] = error_distribution(errors)
 
 
-def cluster(x, parts, result):
+def error_distribution(errors):
+    counts, edges = np.histogram(errors, bins="sturges")
+    return [[f"[{lo:.8g}, {hi:.8g}" + ("]" if i == len(counts)-1 else ")"), int(n)]
+            for i, (lo, hi, n) in enumerate(zip(edges, edges[1:], counts))]
+
+
+def cluster(x, parts, result, training_groups=None):
     require(x.shape[1] >= 2, "聚类至少需要两个有效数值特征")
     tr, va, te = parts
-    transform = make_pipeline(SimpleImputer(strategy="median"), StandardScaler())
-    a = transform.fit_transform(x.loc[tr])
-    b = transform.transform(x.loc[va])
-    c = transform.transform(x.loc[te])
+    from sklearn.preprocessing import QuantileTransformer
+    candidates = {
+        "standard": StandardScaler(),
+        "quantile": QuantileTransformer(n_quantiles=min(len(tr), 256), random_state=42),
+    }
 
     def score(z, labels, k):
         counts = np.bincount(labels, minlength=k)
@@ -543,13 +551,19 @@ def cluster(x, parts, result):
         )
 
     trials = []
-    for k in range(2, min(7, len(np.unique(a, axis=0)) + 1)):
-        model = KMeans(n_clusters=k, n_init=5, random_state=42).fit(a)
-        val = score(b, model.predict(b), k)
-        if val is not None:
-            trials.append((val, k, model))
+    for method, scaler in candidates.items():
+        transform = make_pipeline(SimpleImputer(strategy="median"), scaler)
+        a = transform.fit_transform(x.loc[tr])
+        b = transform.transform(x.loc[va])
+        for k in range(2, min(7, len(np.unique(a, axis=0)) + 1)):
+            model = KMeans(n_clusters=k, n_init=5, random_state=42).fit(a)
+            val = score(b, model.predict(b), k)
+            if val is not None:
+                trials.append((val, k, model, method, transform))
     require(bool(trials), "未找到在验证集中有足够样本的分群")
-    val, k, model = max(trials, key=lambda t: t[0])
+    val, k, model, method, transform = max(trials, key=lambda t: t[0])
+    a = transform.transform(x.loc[tr])
+    c = transform.transform(x.loc[te])
     labels = model.predict(c)
     test = score(c, labels, k)
     require(test is not None, "分群在测试集出现过小或空群")
@@ -559,12 +573,18 @@ def cluster(x, parts, result):
         val >= 0.2 and test >= 0.2 and stability >= 0.7,
         "聚类分离度或换种子稳定性不足，仅保留描述统计",
     )
-    centers = model.cluster_centers_
+    if training_groups is not None:
+        training_groups["cluster"] = pd.Series(model.labels_ + 1, index=tr)
+        # Apply the frozen winner only after validation, test and stability checks.
+        if x.index.is_unique:
+            training_groups["population"] = pd.Series(
+                model.predict(transform.transform(x)) + 1, index=x.index)
+    centers = StandardScaler().fit_transform(model.cluster_centers_)
     result.update(
         metric="轮廓系数",
         higher=True,
-        comparison=[[f"K = {n}", s] for s, n, _ in trials],
-        winner=f"K = {k}",
+        comparison=[[f"{name} K = {n}", s] for s, n, _, name, _ in trials],
+        winner=f"{method} K = {k}",
         validation=val,
         score=test,
         stability=stability,
@@ -587,7 +607,7 @@ def cluster(x, parts, result):
             }
             for i in range(k)
         ],
-        conclusion="按标准化数值分群。中心偏离以训练标准差计，群编号没有等级含义",
+        conclusion="按标准化数值分群。中心偏离以各群中心的标准差计，群编号没有等级含义",
     )
 
 
@@ -616,7 +636,7 @@ def build_features(df, opt, task, result, *, partitions=None):
     return x, kinds, y, parts
 
 
-def run(df, opt, *, prepared=None, planner=None):
+def run(df, opt, *, prepared=None, planner=None, training_groups=None):
     result = {
         "trace": [],
         "rows": len(df),
@@ -673,7 +693,7 @@ def run(df, opt, *, prepared=None, planner=None):
         return step("done", "验证集选模型，测试集仅复核锁定的决策与对照方案")
 
     def group(state):
-        cluster(cache["x"], cache["parts"], result)
+        cluster(cache["x"], cache["parts"], result, training_groups)
         return step("done", "比较不同群数，复核测试分离度及第二个随机种子")
 
     def fallback(state):

@@ -96,7 +96,7 @@ def transition(db, rid, state, revision=None, choice=None):
                 lease=None,
                 payload=body,
                 revision=r["revision"] + 1,
-                reply=None,
+                reply=(failure_reply(cx, rid, state) if state == "cancelled" and r["task"] in ("ask", "table_ask") else None),
             )
         )
         if changed.rowcount != 1:
@@ -108,16 +108,17 @@ def transition(db, rid, state, revision=None, choice=None):
 def claim(db, lane):
     now = time.time()
     with db.engine.begin() as cx:
-        expired = cx.scalars(
-            select(runs.c.id).where(runs.c.status == "running", runs.c.expires < now)
+        expired = cx.execute(
+            select(runs.c.id, runs.c.task).where(runs.c.status == "running", runs.c.expires < now)
         ).all()
-        for rid in expired:
+        for rid, task in expired:
             changed = cx.execute(
                 update(runs)
                 .where(
                     runs.c.id == rid, runs.c.expires < now, runs.c.status == "running"
                 )
-                .values(status="interrupted", lease=None, revision=runs.c.revision + 1)
+                .values(status="interrupted", lease=None, revision=runs.c.revision + 1,
+                        reply=failure_reply(cx, rid, "interrupted") if task in ("ask", "table_ask") else None)
             )
             if changed.rowcount:
                 event(cx, rid, "interrupted")
@@ -155,6 +156,80 @@ def claim(db, lane):
         return dict(r, lease=token)
 
 
+class AnalysisProgress:
+    """Keep tool receipts only. Never publish tool arguments, rows or exception text."""
+    phases = {"requirements": "理解需求", "plan": "规划分析", "replan": "调整方案",
+              "tool": "执行工具", "verify": "核验结果", "run_query": "查询数据",
+              "validate": "检查查询", "repair": "修正查询", "observe": "整理结果",
+              "experiment_started": "运行实验", "recovery_step": "恢复分析"}
+
+    def __init__(self):
+        self.phase = "准备分析"
+        self.completed = {}
+        self.errors = 0
+        self.checkpoint = False
+        self.objectives = []
+        self.gaps = []
+        self.last_error = None
+
+    def record(self, step, info):
+        self.phase = self.phases.get(step, self.phase)
+        if step == "verify" and isinstance(info, dict):
+            self.gaps = info.get("gaps", [])
+        elif step in ("plan", "replan", "tool"):
+            self.gaps = []
+        if step == "requirements" and isinstance(info, dict):
+            self.objectives = info.get("objectives", [])
+        if step in ("table_checkpoint", "checkpoint"):
+            self.checkpoint = True
+        if step != "agent_step" or not isinstance(info, dict):
+            return
+        name = info.get("tool")
+        if not isinstance(name, str) or not name.isidentifier() or len(name) > 64:
+            return
+        if info.get("status") == "ok":
+            self.last_error = None
+            self.completed[name] = self.completed.get(name, 0) + 1
+        elif info.get("status") == "error":
+            self.last_error = name
+            self.errors += 1
+
+    def report(self, status, ex=None):
+        reason = "本轮分析未能生成可核验的结果。"
+        action = "请检查数据与问题是否匹配，再从对话中重试。"
+        category = type(ex).__name__
+        if status == "cancelled":
+            reason, action = "本轮已按你的要求停止。", "需要继续时，请返回对话重新运行。"
+        elif status == "interrupted":
+            reason, action = "分析进程中断，未能提交最终结果。", "请确认本地服务已启动，再返回对话恢复或重试。"
+        elif type(ex) is ValueError and str(ex) in ("需要本轮模型授权与有效密钥", "未配置本机模型的密钥环境变量"):
+            reason, action = "本轮缺少模型授权或有效的连接配置。", "在对话框选择已配置的模型并授权后重新提问。"
+        elif category == "TokenLimit":
+            reason, action = "本轮已达到模型调用预算。", "请先分析一个目标，再分轮补充其他目标。"
+        elif category in ("AuthenticationError", "NotFoundError", "BadRequestError"):
+            reason, action = "模型服务未接受请求。", "请核对模型名称、接口地址和授权配置后重试。"
+        elif category in ("APIConnectionError", "APITimeoutError", "RateLimitError", "TimeoutError"):
+            reason, action = "服务连接异常、超时或请求受限。", "请检查网络和服务可用性，稍后重试。"
+        elif self.phase == "核验结果" and self.gaps:
+            reason, action = "已有证据未通过最终核验。", "请检查分析范围和目标字段，必要时将多个目标分开提问。"
+        elif self.last_error:
+            reason, action = "最后一次工具调用未成功，未能完成本轮核验。", "请核对这一步所需的字段、数据类型及执行权限后重试。"
+        elif self.checkpoint:
+            action = "可在对话中恢复实验，继续使用已保存的进度。"
+        return dict(phase=self.phase, completed=self.completed, tool_errors=self.errors,
+                    objectives=self.objectives, gaps=self.gaps, last_error=self.last_error,
+                    reason=reason, next_step=action, checkpoint=self.checkpoint)
+
+
+def failure_reply(cx, rid, status, ex=None):
+    # Replay committed events so a different worker can also report a lost lease.
+    progress = AnalysisProgress()
+    for step, info in cx.execute(select(events.c.name, events.c.info)
+                                 .where(events.c.rid == rid).order_by(events.c.seq)):
+        progress.record(step, info)
+    return {"failure_report": progress.report(status, ex)}
+
+
 def process(db, r):
     rid = r["id"]
     fence = (
@@ -169,6 +244,7 @@ def process(db, r):
                     update(runs).where(fence).values(expires=time.time() + 60)
                 ).rowcount:
                     return
+
 
     def emit(step, info):
         with db.engine.begin() as cx:
@@ -316,6 +392,8 @@ def process(db, r):
                 .where(fence)
                 .values(
                     status="failed",
+                    reply=(failure_reply(cx, rid, "failed", ex)
+                           if r["task"] in ("ask", "table_ask") else r.get("reply")),
                     error=message[:240],
                     revision=runs.c.revision + 1,
                     lease=None,

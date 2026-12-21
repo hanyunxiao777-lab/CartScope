@@ -15,7 +15,7 @@ from pydantic import (
 )
 
 Task = Literal["classification", "regression", "cluster", "stats"]
-View = Literal["fields","comparison", "importance", "diagnostic","items","stats0","stats1","stats2","stats3","stats4"]
+View = Literal["fields","comparison", "importance", "diagnostic","error_distribution","items","stats0","stats1","stats2","stats3","stats4"]
 
 
 class Output(BaseModel):
@@ -36,6 +36,7 @@ class Features(Output):
 
 
 class Training(Output):
+    field_contrast: dict | None = None
     ref: PositiveInt
     task: Task
     metric: str | None
@@ -118,9 +119,13 @@ class Aggregate(Output):
     ref: PositiveInt
     used: NonNegativeInt
     groups: NonNegativeInt
+    input_scope: str = "current_frame"
+    scope_rows: NonNegativeInt | None = None
+    group_sizes: dict[str, NonNegativeInt] | None = None
 
 
 class Computation(Output):
+    input_scope: str = 'current_frame'
     ref: PositiveInt
     used: PositiveInt
     missing: NonNegativeInt

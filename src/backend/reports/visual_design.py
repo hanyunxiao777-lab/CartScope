@@ -20,7 +20,7 @@ class Design(BaseModel):
 
 def series(report):
     result = {}
-    for view in ("comparison", "importance", "diagnostic", "items"):
+    for view in ("comparison", "importance", "diagnostic", "error_distribution", "items"):
         rows = report.get(view) or []
         if rows:
             result[view] = rows
@@ -95,6 +95,8 @@ def design(record, ref, view, plan, work=None):
         or (view == "items" and report["task"] == "aggregate" and not temporal)
     ):
         raise ValueError("折线需有序多点序列，请改用条形图或点图")
+    if view == "error_distribution" and plan.order != "source":
+        raise ValueError("误差区间必须按原始顺序展示")
     if plan.order != "source":
         points.sort(key=lambda p: p["value"], reverse=plan.order == "descending")
     elif temporal:
@@ -102,7 +104,8 @@ def design(record, ref, view, plan, work=None):
     title = plan.title or {
         "comparison": "模型对比",
         "importance": "特征重要性",
-        "diagnostic": "模型诊断",
+        "diagnostic": report.get("diagnostic_title") or "模型诊断",
+        "error_distribution": "测试集绝对误差分布（样本数）",
         "items": "计算结果" if report["task"] == "python" else "分组统计",
     }.get(view, "统计分析")
     return {

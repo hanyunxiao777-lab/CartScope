@@ -81,9 +81,15 @@ def transform(tables, step):
         raise RecipeError("请检查来源表编号")
     df = tables[key]
     x, y, out = a.x, a.y, a.out
+    # Validate against the intermediate schema, including preceding joins.
+    if a.op in {"sum", "mean", "distinct", "ratio", "difference", "product", "add",
+                "lag", "rolling_mean", "group_share", "group_delta", "pivot"} and y not in df:
+        raise RecipeError(f"表{key} 的 y 需要已有列名，当前可选 {list(df.columns[:12])}")
+    if a.op in {"lag", "rolling_mean"} and a.order not in df:
+        raise RecipeError(f"表{key} 的 order 需要已有时间列")
     keys = [x, *a.by]
     if len(set(keys)) != len(keys) or not set(keys) <= set(df):
-        raise RecipeError("请检查左键或分组键是否缺失或重复")
+        raise RecipeError(f"表{key} 的 x、by 必须存在且不重复，可选 {list(df.columns[:12])}")
     if (a.by and a.op not in ("join", "sum", "mean", "count", "distinct", "group_delta", "group_share")) or (
         a.right_by and a.op != "join"
     ):

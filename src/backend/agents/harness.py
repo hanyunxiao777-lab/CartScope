@@ -1,68 +1,30 @@
 """Run-local agent orchestration. Only validated summaries cross a role boundary."""
 
 import json
-from contextvars import Context
-from functools import lru_cache
-from typing import Literal, TypedDict
+from time import monotonic
+from typing import Literal
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langgraph.graph import END, START, StateGraph
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
 from ..agents import context, tool_protocol
 from ..store import digest
+from .goals import Evidence, GoalManager
+from .evidence import ReadEvidence, index, page
+from .protocols import Artifact, Assignment, TaskLedger, ToolCall, ToolResult
+from .policy import ExecutionLoop, Limits, TurnBudget, token_ledger
+from ..tools.registry import OWNER, ROLES, SUPERVISOR_TOOLS, agent_specs, describe_schema
 
-# Capabilities, never a task sequence. The domain adapter still controls availability.
-ROLES = {
-    "understanding": (
-        "理解粒度、字段及任务，核实数据质量",
-        "ProfileDataset InspectDataQuality InferAnalysisTask SchemaLink Recall profile",
-    ),
-    "preparation": (
-        "检查关联、清洗和过滤口径，避免改变目标人群",
-        "PrepareDataset TransformFrame RunSQL",
-    ),
-    "insight": (
-        "检验业务假设，区分相关与因果，寻找反例",
-        "Aggregate StatisticalAnalysis RunPython Measure CohortMeasure Breakdown Contributors Research gap rank forecast group trend change difference correlation outliers association discover",
-    ),
-    "features": (
-        "提出可解释、预测时可得的特征，检查消融证据",
-        "GenerateFeatures EvaluateFeatures",
-    ),
-    "modeling": (
-        "按用户约束选择实验，不用测试集调参",
-        "TrainModels OptimizeDecision CompareModels events",
-    ),
-    "visualization": ("依据已存在的结果选择图表和度量", "BuildVisualization"),
-    "verification": (
-        "复核口径、误差与证据，不能补造结果",
-        "EvaluateModels ExplainModel Review compare confirm",
-    ),
-    "supervisor": (
-        "调度与最终提交",
-        "AskUser Unsupported GenerateReport Finish prune finish",
-    ),
-}
-OWNER = {name: role for role, (_, names) in ROLES.items() for name in names.split()}
+from .prompts import ROLE_GUIDES, SPECIALIST, SUPERVISOR
 
-
-class Delegate(BaseModel):
-    """复杂子任务可委派一个可用专家，给出目标及所需本轮结果编号。可用 max_steps 授予专家连续执行额度，专家根据观察决定继续或提前交还。"""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-    role: Literal[
-        "understanding",
-        "preparation",
-        "insight",
-        "features",
-        "modeling",
-        "visualization",
-        "verification",
-    ]
-    goal: str = Field(min_length=1, max_length=240)
-    refs: list[int] = Field(default_factory=list, max_length=5)
-    max_steps: int = Field(default=1, ge=1, le=5)
+def delegation_schema(roles, scoped=False):
+    """The role list reflects permissions and tools available in this run."""
+    return create_model(
+        "Delegate", __base__=Assignment,
+        **({"goal_ids": (list[int], Field(default_factory=list, description="本次负责的 goals 编号，可一次承接多个关联目标"))} if scoped else {}),
+        __doc__="选择一位可用专家，描述目标和验收依据。工作区自动提供当前成果。",
+        role=(Literal[tuple(roles)], ...),
+    )
 
 
 class ReturnControl(BaseModel):
@@ -72,14 +34,13 @@ class ReturnControl(BaseModel):
     reason: Literal["done", "blocked", "other_role"]
 
 
-class Artifact(BaseModel):
-    model_config = ConfigDict(frozen=True)
-    ref: int
-    producer: str
-    kind: str
-    revision: str
-    parents: tuple[int, ...]
-    checksum: str
+class HandoffResult(ReturnControl):
+    """交还控制权。说明完成情况、证据缺口和建议，成果编号由系统附加。"""
+    summary: str = Field(min_length=1, max_length=300)
+    suggestion: str = Field(default="", max_length=200)
+
+
+TableReturn = create_model("ReturnControl", __base__=HandoffResult, __doc__=HandoffResult.__doc__)
 
 
 class Workspace:
@@ -99,7 +60,7 @@ class Workspace:
         self.views.setdefault(key, frame)
         return self.views[key]
 
-    def publish(self, ref, tool, record, summary, parents=(), revision=None):
+    def publish(self, ref, tool, record, summary, parents=(), revision=None, task=None):
         if ref in self.artifacts:
             return
         for parent in parents:
@@ -108,7 +69,8 @@ class Workspace:
         card = context.encode(summary)
         self.artifacts[ref] = Artifact(
             ref=ref,
-            producer=OWNER[tool],
+            producer=task.assignment.role if task else OWNER[tool],
+            task_id=task.id if task else None, goal_ids=task.goal_ids if task else (),
             kind=tool,
             revision=digest([self.scope, revision]),
             parents=tuple(parents),
@@ -116,6 +78,15 @@ class Workspace:
         )
         self.records[ref] = record
         self.cards[ref] = card
+
+    def current_refs(self, preparation):
+        revision = digest([self.scope, preparation])
+        return [n for n, item in self.artifacts.items() if item.revision == revision]
+
+    def evidence(self, revision):
+        return {n: Evidence(ref=n, kind=self.artifacts[n].kind,
+                            revision=self.artifacts[n].revision, checksum=self.artifacts[n].checksum)
+                for n in self.current_refs(revision)}
 
     def read(self, ref):
         if ref not in self.cards:
@@ -133,215 +104,135 @@ class Workspace:
         }
 
 
-class Turn(TypedDict, total=False):
-    invoke: object
-    decision: object
-    route: str
-    assignment: Delegate
-    agents: dict
-
-
-def supervise(state):
-    msg = state["invoke"]("supervisor", None)
-    if isinstance(msg, dict):
-        if "delegate" not in msg:
-            return {"route": "direct", "decision": msg}
-        args = msg["delegate"]
-    else:
-        if not any(c["name"] == "Delegate" for c in msg.tool_calls):
-            return {"route": "direct", "decision": msg}
-        args = tool_protocol.read_call(msg, [Delegate], require_id=True)["args"]
-    try:
-        job = Delegate.model_validate(args)
-    except ValidationError:
-        raise tool_protocol.ProtocolError(
-            "bad_handoff", "请提供可用 role、简短 goal 及整数 refs"
-        ) from None
-    if job.role not in state["agents"]:
-        raise tool_protocol.ProtocolError(
-            "unavailable_role", "该专家当前无可用工具，请重新选择"
-        )
-    return {"route": job.role, "assignment": job}
-
-
-def specialist(role):
-    def choose(state):
-        return {"decision": state["invoke"](role, state["assignment"])}
-
-    graph = StateGraph(Turn)
-    graph.add_node("choose_tool", choose)
-    graph.add_edge(START, "choose_tool")
-    graph.add_edge("choose_tool", END)
-    return graph.compile(name=role)
-
-
-@lru_cache(maxsize=1)
-def team_graph():
-    graph = StateGraph(Turn)
-    graph.add_node("supervisor", supervise)
-    graph.add_edge(START, "supervisor")
-    paths = {"direct": END}
-    for role in Delegate.model_json_schema()["properties"]["role"]["enum"]:
-        graph.add_node(role, specialist(role))
-        graph.add_edge(role, END)
-        paths[role] = role
-    graph.add_conditional_edges("supervisor", lambda s: s["route"], paths)
-    return graph.compile(name="datapilot", checkpointer=False)
-
-
 def invoke_tools(model, tools, inputs, stats, usage, role, seconds, local=False):
     """Single accounting boundary for supervisor, specialists and nested ML calls."""
     if seconds <= 0:
         raise TimeoutError("规划时间耗尽")
-    usage.setdefault("context", []).append(dict(stats, role=role))
+    ledger = usage.get("tokens")
+    options = {}
+    if ledger is not None:
+        estimate = stats["estimated_upper"]
+        remaining = ledger["limit"] - ledger["spent"]
+        closing = role == "report" or (role == "supervisor" and
+                  all(t.__name__ in ("GenerateReport", "Unsupported", "AskUser") for t in tools))
+        reserve = 0 if closing else ledger["reserve"]
+        cap = min(ledger["per_call"], remaining - reserve - estimate) if ledger["limit"] else ledger["per_call"]
+        if cap <= 0:
+            raise TokenLimit("本轮 Token 预算不足，停止规划")
+        options["max_tokens"] = cap
+        # Reserve before dispatch. A timeout may still have generated tokens.
+        ledger["spent"] += estimate + cap
+    call = dict(stats, role=role, **options)
+    usage.setdefault("context", []).append(call)
     usage["calls"] += 1
-    msg = tool_protocol.bind(model, tools, local).invoke(inputs, timeout=seconds)
+    started = monotonic()
+    try:
+        msg = tool_protocol.invoke(model, tools, inputs, local, timeout=seconds, **options)
+    except Exception as exc:
+        call["error"] = type(exc).__name__
+        raise
+    finally:
+        call["duration_ms"] = int((monotonic() - started) * 1000)
+    call["usage"] = msg.usage_metadata or {}
+    call["finish"] = msg.response_metadata.get("finish_reason")
+    if ledger is not None:
+        meta = msg.usage_metadata or {}
+        charged = (meta.get("input_tokens") or estimate) + (meta.get("output_tokens") or cap)
+        ledger["spent"] += charged - estimate - cap
+
     for k in ("input_tokens", "output_tokens"):
         usage[k] += (msg.usage_metadata or {}).get(k, 0)
+    if ledger is not None and ledger["limit"] and ledger["spent"] > ledger["limit"]:
+        raise TokenLimit("模型实际消耗超过本轮预算")
+    if local and msg.response_metadata.get("finish_reason") == "length":
+        raise tool_protocol.ProtocolError("truncated", "输出超限，请精简并重新提交完整参数")
     return msg
 
 
-class Limits(BaseModel):
-    """Per-turn limits. Zero Python quota means sharing the tool pool."""
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    sql_steps: int = Field(8, ge=1, le=128)
-    exploration_plans: int = Field(10, ge=2, le=128)
-    plans: int = Field(18, ge=1, le=256)
-    tools: int = Field(36, ge=1, le=512)
-    corrections: int = Field(4, ge=0, le=32)
-    report: int = Field(2, ge=1, le=10)
-    python_calls: int = Field(0, ge=0, le=512)
-    experiment_repairs: int = Field(2, ge=0, le=10)
-    invalid_experiments: int = Field(2, ge=1, le=32)
-    repeat_limit: int = Field(3, ge=2, le=32)
-
-    @classmethod
-    def for_config(cls, cfg):
-        return cls.model_validate(getattr(cfg, "harness", {}))
+class TokenLimit(ValueError):
+    """No further planning requests can be admitted."""
 
 
-class ExecutionLoop:
-    """One bounded plan/act/observe cycle. Adapters own evidence and validation.
+class RecoveryController:
+    """One turn, one progress epoch. Never retry a tool behind the planner's back."""
 
-    SQL resumes at a persisted cursor. Other adapters iterate locally and
-    re-evaluate live quotas after each observation, including rejected actions.
-    """
-    def __init__(self, capacity, *, remaining=None, seconds=None, fits=None):
-        self.capacity = capacity
-        self.remaining = remaining
-        self.seconds_left = None
-        self.seconds = seconds
-        self.fits = fits
-        self.stop_code = None
-
-    def available(self, cursor):
-        slots = self.capacity - cursor
-        if self.remaining is not None:
-            slots = min(slots, self.remaining())
-        if slots <= 0:
-            self.stop_code = "step_limit"
-            return 0
-        if self.seconds is not None:
-            self.seconds_left = self.seconds()
-            if self.seconds_left <= 0:
-                self.stop_code = "time_limit"
-                return 0
-        if self.fits is not None and self.fits() <= 0:
-            self.stop_code = "fit_limit"
-            return 0
-        return slots
-
-    def __iter__(self):
-        cursor = 0
-        while self.available(cursor):
-            yield cursor
-            cursor += 1
-
-    @classmethod
-    def exploration(cls, team, limit, nodes, workflow, spent=0):
-        limits = getattr(team, "limits", None) or Limits()
-        rounds = 1 if workflow else min(limit, limits.exploration_plans) - spent
-        return cls(rounds, remaining=lambda: limit - len(nodes))
-
-    def graph(self, schema, decide, act):
-        # Keep node names stable for LangGraph checkpoints.
-        def plan(state):
-            if not self.available(state["round"]):
-                raise ValueError("规划预算耗尽")
-            return decide(state)
-
-        graph = StateGraph(schema)
-        graph.add_node("decide", plan)
-        graph.add_node("act", act)
-        graph.add_edge(START, "decide")
-        graph.add_edge("decide", "act")
-        graph.add_conditional_edges("act", lambda s: END if s["done"] else "decide")
-        return graph
-
-
-class TurnBudget:
     def __init__(self, limits):
         self.limits = limits
-        self.usage = dict(plans=0, tools=0, corrections=0, report=0,
-                          limits={k:getattr(limits,k) for k in ("plans","tools","corrections","report")})
+        self.evidence = set()
+        self.blocked = set()
+        self.replans = 0
+        self.scope = None
+        self.failures = {}
+        self.reset_window()
 
-    def remaining(self, key):
-        return max(0, getattr(self.limits,key) - self.usage[key])
+    def bind_scope(self, revision):
+        """A different input may make a failed tool useful again; revisits retain failures."""
+        key = digest(revision)
+        if self.scope != key:
+            self.scope = key
+            self.blocked = self.failures.setdefault(key, set())
+            self.reset_window()
 
-    @property
-    def slots(self):
-        return min(self.remaining("plans"), self.remaining("tools"))
+    def bind_views(self, key):
+        # Only Python operates on changing model-derived views. Keep other circuit breakers.
+        if getattr(self, "view_key", None) != key:
+            self.view_key = key
+            self.blocked.discard("RunPython")
+            self.reset_window()
 
-    def charge_plan(self, calls, repair):
-        calls = max(1, calls)
-        if repair and self.remaining("corrections"):
-            self.usage["corrections"] += 1
-            calls -= 1
-        self.usage["plans"] += calls
+    def reset_window(self):
+        self.last = None
+        self.streak = self.idle = 0
+        self.attempts = {}
+        self.reads = set()
 
-    def charge_tool(self):
-        if not self.remaining("tools"):
-            raise ValueError("工具预算耗尽")
-        self.usage["tools"] += 1
-
-
-class ToolRegistry:
-    """Use the same capability checks for planning and execution."""
-    def __init__(self, entries):
-        self.entries = entries
-        self.schemas = {schema.__name__: schema for schema in entries}
-        if len(self.schemas) != len(entries) or not self.schemas.keys() <= OWNER.keys():
-            raise ValueError("工具名称重复或未声明所属角色")
-
-    def available(self, work):
-        return [schema for schema, (_, enabled) in self.entries.items() if enabled(work)]
-
-    def validate(self, work, name, args):
-        schema = self.schemas.get(name)
-        if schema is None or not self.entries[schema][1](work):
-            raise ValueError("前序操作已改变工具可用性，请根据最新状态重新选择")
-        return schema.model_validate(args)
-
-    def dispatch(self, work, action):
-        handler, enabled = self.entries.get(type(action), (None, None))
-        if not handler or not enabled(work):
-            raise ValueError("当前阶段不可用，请检查已有结果")
-        return getattr(work, handler)(action)
+    def observe(self, operation, error=None, *, evidence=None, signature=None, handoff=False, reuse=False):
+        if reuse and not error and signature and signature not in self.reads:
+            # A new consumer reading an existing result is neither a failure nor new proof.
+            self.reads.add(signature)
+            self.attempts.setdefault(signature, 1)
+            return None
+        if not error and evidence is not None and evidence not in self.evidence:
+            self.evidence.add(evidence)
+            if self.scope is None:
+                self.blocked.clear()
+                self.replans = 0
+            self.reset_window()
+            if signature:
+                self.attempts[signature] = 1
+            return None
+        self.idle += 1
+        key = (operation, error)
+        self.streak = self.streak + 1 if key == self.last else 1
+        self.last = key
+        duplicate = 0
+        if signature:
+            duplicate = self.attempts[signature] = self.attempts.get(signature, 0) + 1
+        limit = self.limits.handoff_failure_limit if handoff else self.limits.consecutive_failure_limit
+        trip = ((error and self.streak >= limit) or duplicate >= self.limits.repeat_limit
+                or self.idle >= self.limits.no_progress_limit)
+        action = "correct" if self.idle == 1 else "change_method"
+        if trip:
+            if error or self.scope is None:
+                self.blocked.add(operation)
+            self.replans += 1
+            action = "stop" if self.replans > self.limits.replan_limit else "replan"
+        event = dict(operation=operation, code=error or "no_progress", action=action,
+                     consecutive=self.streak, idle=self.idle, repeats=duplicate,
+                     blocked=sorted(self.blocked), replans=self.replans)
+        if trip:
+            self.reset_window()
+        return event
 
 
 class CallHistory:
     """Reject unchanged failures but let the planner choose a different action."""
     def __init__(self):
         self.failed = set()
-        self.seen = {}
 
     def check(self, signature):
         if signature in self.failed:
             raise ValueError("相同参数已失败，请修改输入或请求澄清")
-
-    def record(self, signature, cached, limit):
-        count = self.seen[signature] = self.seen.get(signature, 0) + 1
-        return count > 1 or cached, count >= limit
 
 
 def assigned_reference(call, refs):
@@ -357,14 +248,32 @@ def assigned_reference(call, refs):
     return type(ref) is int and ref in refs
 
 
+class ActiveAssignment(Assignment):
+    refs: list[int] = Field(default_factory=list)
+
+
 class Harness:
     def __init__(self, run, emit, cfg=None):
         self.limits = Limits.for_config(cfg)
         self.budget = TurnBudget(self.limits)
+        self.recovery = RecoveryController(self.limits)
+        self.active_operation = "supervisor"
         self.calls = CallHistory()
         self.workspace = Workspace(run)
         self.emit = emit
-        self.mode = run["payload"].get("orchestration", "auto")
+        self.route = "table"
+        self.agent_specs = agent_specs()
+        self.ledger = TaskLedger(run["id"])
+        self.task = None
+        self.start_step = 0
+        self.assignment_attempts = {}
+        self.page_cache = {}
+        self.read_index = {}
+        self.read_stalls = {}
+        self.summary_cache = {}
+        self.transfer_note = None
+        self.board = None
+        self.backlog = []
         self.job = None
         self.requests = 0
         self.current = {}
@@ -372,266 +281,615 @@ class Harness:
         self.tree_job = None
         self.feedback = []
         self.last_call = None
+        self.authorized_tools = []
+        self.goals = GoalManager([])
+        self.returns = []
+        self.contract = {}
+
+    def blocked_return(self, event, scope, detail):
+        """Freeze a receipt before releasing a failed specialist. Frames stay in the worker."""
+        revision, frame = scope()
+        refs = self.workspace.current_refs(revision)
+        steps = self.workspace.steps[self.start_step:]
+        produced = list(dict.fromkeys(s["ref"] for s in steps
+                        if s.get("status") == "ok" and s.get("ref") in refs))
+        failure = dict(tool=event["operation"], code=event["code"], detail=str(detail)[:160])
+        receipt = dict(task_id=self.task.id, role=self.task.assignment.role,
+                       goal=self.task.assignment.goal, acceptance=self.task.assignment.acceptance,
+                       current_frame=frame["active"], rows=frame["active_rows"],
+                       completed=frame.get("lineage", []), produced=produced,
+                       failure=failure, blocked=event["blocked"])
+        returned = dict(**self.contract, reason="blocked", refs=refs,
+                        summary="任务受阻，保留当前版本；请复用已有成果并核对未完成目标。",
+                        revision=digest([self.workspace.scope, revision]), receipt=receipt)
+        state = "partial" if self.board and produced else "blocked"
+        if self.board:
+            self.board.submit(self.task, produced, revision, state)
+            returned["state"] = state
+        self.end_task(state, event["code"], produced)
+        self.returns.append(returned)
+        self.emit("agent_return", returned)
+
+    def resume_context(self, packet):
+        recent = self.recent_returns(self.current.get("preparation"))
+        if recent and "receipt" in recent[-1]:
+            packet["resume"] = dict(recent[-1]["receipt"],
+                remaining=[g["id"] for g in packet.get("goals", []) if g["state"] != "supported"],
+                refs=recent[-1]["refs"])
+            return True
+        return False
+
+    def recover(self, operation, error=None, *, detail="", **kwargs):
+        event = self.recovery.observe(operation, error, **kwargs)
+        if (event and self.board and self.task and not kwargs.get("handoff")
+                and event["action"] in ("replan", "stop") and self.current.get("scope")):
+            revision, _ = self.current["scope"]()
+            available = set(self.workspace.current_refs(revision))
+            produced = [s["ref"] for s in self.workspace.steps[self.start_step:]
+                        if s.get("status") == "ok" and s.get("ref") in available]
+            if produced:
+                if not error:
+                    self.recovery.replans -= 1
+                event.update(action="replan", replans=self.recovery.replans, partial_refs=produced)
+                self.hand_back(revision, "操作受阻，已保留有效结果，待核验剩余目标。",
+                               stalled=True, cause=event["code"])
+                self.emit("recovery_step", event)
+                return event
+        if event:
+            self.emit("recovery_step", event)
+            if event["action"] in ("replan", "stop"):
+                if self.task and self.route == "table" and self.current.get("scope"):
+                    self.blocked_return(event, self.current["scope"], detail)
+                else:
+                    self.end_task("failed", event["code"])
+                self.pending_job = self.tree_job = self.job = None
+        return event
+
+    def agent_tools(self, tools):
+        agents = {}
+        if self.board:
+            from .specialists import SPECIALISTS
+            for role, spec in SPECIALISTS.items():
+                available = [tools[n] for n in spec.tools if n in tools and n not in self.recovery.blocked]
+                if available and role not in self.recovery.blocked:
+                    agents[role] = available
+            return agents
+        for name, tool in tools.items():
+            role = OWNER[name]
+            if role != "supervisor" and role not in self.recovery.blocked and name not in self.recovery.blocked:
+                agents.setdefault(role, []).append(tool)
+        return agents
+
+    def begin_analysis(self, goals):
+        from .workspace import AnalysisBoard
+        from .specialists import SPECIALISTS
+        self.agent_specs.update(SPECIALISTS)
+        self.goals = goals
+        self.board = AnalysisBoard(goals, self.workspace, self.ledger)
+
+    def assign_task(self, assignment, revision, goal_ids=()):
+        ids = self.board.assign(goal_ids, revision) if self.board else ()
+        key = digest([assignment.role, " ".join(assignment.goal.casefold().split()), revision,
+                      self.workspace.current_refs(revision)])
+        attempts = self.assignment_attempts.get(key, 0) + 1
+        self.assignment_attempts[key] = attempts
+        if attempts > self.limits.repeat_limit:
+            raise tool_protocol.ProtocolError("duplicate_assignment", "同一目标和数据版本已反复委派，请复用成果或修改目标")
+        self.contract = assignment.model_dump()
+        self.task = self.ledger.assign(assignment, digest([self.workspace.scope, revision]), ids)
+        self.ledger.transition(self.task.id, "running")
+        if ids:
+            self.contract["goal_ids"] = list(ids)
+        self.start_step = len(self.workspace.steps)
+        self.feedback = []
+        self.last_call = None
+        if self.board:
+            self.recovery.reset_window()
+        return ActiveAssignment(**assignment.model_dump())
+
+    def task_summary(self):
+        return [dict(id=t.id, role=t.assignment.role, goal=t.assignment.goal,
+                     state=self.ledger.events[t.id][-1].state)
+                for t in list(self.ledger.tasks.values())[-6:]]
+
+    def recent_returns(self, revision):
+        refs = set(self.workspace.current_refs(revision))
+        return [result for result in self.returns
+                if result.get("revision") == digest([self.workspace.scope, revision])
+                and refs.issuperset(result["refs"])][-3:]
+
+    def end_task(self, state, summary="", refs=()):
+        if not self.board and state in {"blocked", "failed", "superseded"}:
+            self.backlog.clear()
+        if self.task:
+            self.ledger.transition(self.task.id, state, summary=summary, refs=tuple(refs))
+            self.task = None
+
+    def hand_back(self, revision, reason, *, stalled=False, cause=None):
+        """A milestone is ready for another role. This does not accept the goal."""
+        if not (self.board and self.pending_job and self.task):
+            return
+        self.job = self.pending_job
+        self.return_task(TableReturn(reason="other_role", summary=reason,
+            suggestion="先检查已交还结果，优先处理缺少证据的目标。"), revision)
+        self.pending_job = self.job = None
+        self.transfer_note = dict(version=digest(revision), role=self.returns[-1]["role"],
+            goal_ids=self.returns[-1].get("goal_ids", []), refs=self.returns[-1]["refs"],
+            pending=self.returns[-1]["acceptance"], cause=cause or reason, stalled=stalled)
+
+    def next_assignment(self, revision, agents):
+        note = self.transfer_note
+        if note and note["version"] != digest(revision):
+            self.transfer_note = note = None
+        self.backlog[:] = [job for job in self.backlog if job[0] == digest(revision)]
+        for idx, (version, assignment, ids) in enumerate(self.backlog):
+            if (version == digest(revision) and assignment.role in agents
+                    and (not note or assignment.role != note["role"])
+                    and self.board.ready(ids, revision)):
+                self.backlog.pop(idx)
+                return assignment, ids
+        return None
+
+    def return_task(self, result, revision, reused=()):
+        current_refs = set(self.workspace.current_refs(revision))
+        refs = list(dict.fromkeys(step["ref"] for step in self.workspace.steps[self.start_step:]
+                                  if step.get("status") == "ok" and step.get("ref") in current_refs))
+        refs.extend(n for n in reused if n in current_refs and n not in refs)
+        state = "reviewing" if result.reason == "done" else "blocked"
+        if self.board and self.task:
+            if state == "blocked" and refs:
+                state = "partial"
+            self.board.submit(self.task, refs, revision, "done" if state == "reviewing" else state)
+        returned = dict(**result.model_dump(), **self.contract, refs=refs, state=state,
+                        revision=digest([self.workspace.scope, revision]))
+        self.end_task(state, result.summary, refs)
+        self.returns.append(returned)
+        self.emit("agent_return", returned)
+        if not refs and not any(step["status"] == "ok" for step in self.workspace.steps[self.start_step:]):
+            event = self.recover(self.job.role, "empty_return", handoff=True)
+            if event["action"] == "stop":
+                raise ValueError("连续交接未产生新证据")
+
+    def yield_control(self, summary, revision, reused=()):
+        if self.pending_job and self.task:
+            self.job = self.pending_job
+            self.return_task(TableReturn(reason="done", summary=summary), revision, reused)
+            self.pending_job = self.job = None
+
+    def token_ledger(self):
+        return token_ledger(self.limits)
+
+    def supervisor_context(self, messages, agents, transfer):
+        packet = json.loads(messages[1].content)
+        for key in ("history", "python_context", "tool_context", "reviewed_examples"):
+            packet.pop(key, None)
+        packet["capabilities"] = {role: [t.__name__ for t in toolkit]
+                                  for role, toolkit in agents.items()}
+        packet["returns"] = self.recent_returns(self.current.get("preparation"))
+        packet["task_ledger"] = self.task_summary()
+        packet["completion"] = transfer.get("completion", {})
+        if "handoff" in packet:
+            packet["handoff"] = {k:v for k,v in transfer.items() if k not in ("completion","objectives")}
+        tail = messages[2:]
+        if self.route == "table" and tail and tail[-1].type == "human":
+            # Keep the latest correction, never replay a failed specialist call as supervisor history.
+            tail = tail[-1:]
+        boundary = next((i for i in range(len(tail)-1, -1, -1) if tail[i].type == "ai"), 0)
+        guide = ("你负责调度和验收。可直接查看数据概况或澄清需求。分析、建模和数据变换须委派。"
+                 "按 capabilities 中实际可用的工具逐项委派，一次只发一个委派。区分数据准备与计算，按交付目标复用已有成果。验收依据来自工作区，交还摘要仅作线索。")
+        if self.route == "table":
+            from .specialists import GUIDE
+            guide = messages[0].content + (GUIDE if self.board else SUPERVISOR)
+        if self.route == "table" and packet.get("goals"):
+            # Shared cards supersede the specialist tool transcript, including generated code.
+            packet["returns"] = [{k:v for k,v in r.items() if k in
+                                  ("role","refs","reason","summary","suggestion")} for r in packet["returns"]]
+            if tail and tail[-1].type == "tool" and not transfer.get("last_error"):
+                boundary = len(tail)
+        if self.board:
+            packet.get("handoff", {}).pop("evidence", None)
+            packet["goals"] = self.board.progress(self.current["preparation"])
+            packet["deliveries"] = self.board.deliveries(self.current["preparation"])
+        if self.resume_context(packet):
+            guide += "上次委派受阻。resume 是当前数据版本的交接记录，按 capabilities 选择能继续的角色，复用成功步骤。"
+            if tail and tail[-1].type == "tool":
+                boundary = len(tail)
+        return [SystemMessage(content=guide + context.encode({r: self.agent_specs[r].purpose for r in agents})),
+                HumanMessage(content=context.encode(packet)), *tail[boundary:]]
+
+    def specialist_context(self, messages, allowed, transfer, usage, slots):
+        base = json.loads(messages[1].content)
+        for key in ("history", "handoff", "previous_suggestions", "reviewed_examples", "evidence_review"):
+            base.pop(key, None)
+        names = {tool.__name__ for tool in allowed}
+        if "RunPython" not in names:
+            base.pop("python_context", None)
+        if isinstance(base.get("tool_context"), dict):
+            base["tool_context"] = {key: value for key, value in base["tool_context"].items()
+                                    if key in names or key not in OWNER}
+        base["completion"] = transfer.get("completion", {})
+        contract = base["completion"].get("contract")
+        if contract and contract["producers"]:
+            base["primary_access"] = dict(available=sorted(names.intersection(contract["producers"])),
+                instruction="已有主成果则复用。若缺少前置成果且不能生成，交还依赖，勿反复计算替代指标。")
+        if self.route == "table":
+            base["field_access"] = {k: transfer.get(k, []) for k in ("join_keys", "excluded")}
+            if transfer.get("transform_feedback"):
+                base["transform_feedback"] = transfer["transform_feedback"]
+        base["capabilities"] = sorted(names)
+        self.resume_context(base)
+        base["prior_returns"] = [dict(role=r["role"], refs=r["refs"], reason=r["reason"],
+                                      summary=r["summary"][:180]) for r in
+                                 self.recent_returns(self.current.get("preparation"))[-2:]]
+        refs = self.job.refs
+        last = messages[-1]
+        if (self.last_call and last.type == "tool") or (len(messages) > 2 and last.type == "human"):
+            action = self.last_call
+            if self.route == "table" and last.type == "tool":
+                try:
+                    obs = json.loads(last.content)
+                except ValueError:
+                    obs = {"feedback": last.content[:360]}
+                if not isinstance(obs, dict):
+                    obs = {"feedback": last.content[:360]}
+                if obs.get("status") == "ok":
+                    action = action.get("tool", action.get("batch"))
+                    obs = {k:v for k,v in obs.items() if k in
+                           ("ref","status","version","changes","reused","recovery","suggestion","source_ref","measurements")}
+                result = context.encode(obs)
+            else:
+                result = last.content
+            self.feedback.append(dict(action=action, result=result[:1500]))
+        ledger = usage["tokens"]
+        base.update(assignment=self.contract, authorized_evidence=list(refs),
+                    evidence=[dict(ref=n, summary=context.encode(self.workspace.read(n))[:420]) for n in refs[-8:]],
+                    local_history=self.feedback[-2:], recovery=self.current.get("recovery"),
+                    remaining_budget=dict(plans=slots, tools=self.budget.remaining("tools"),
+                                          tokens=max(0, ledger["limit"]-ledger["spent"]) if ledger["limit"] else None))
+        if self.board:
+            base.pop("evidence", None)
+            base["goals"] = self.board.progress(self.current["preparation"])
+            base["deliveries"] = self.board.deliveries(self.current["preparation"])
+            base["local_outputs"] = [n for n in refs if self.workspace.artifacts[n].task_id == self.task.id]
+            base["outstanding_elsewhere"] = [g["id"] for g in base["goals"]
+                if g["id"] not in self.task.goal_ids and g["state"] != "supported"]
+        if self.route == "sql":
+            instructions = messages[0].content
+        else:
+            from .specialists import ROLE_GUIDE
+            guides = ROLE_GUIDE if self.board else ROLE_GUIDES
+            instructions = messages[0].content + guides.get(self.job.role, "") + SPECIALIST
+        return [SystemMessage(content=instructions + "\n" + self.agent_specs[self.job.role].purpose +
+                              "。已有足够成果就交还，缺证据则继续或明确受阻。"),
+                HumanMessage(content=context.encode(base))]
 
     def select(self, model, messages, tools, cfg, usage, timeout, slots, local=False):
+        """Use one supervisor and the same role boundary for SQL and table adapters."""
         self.job = None
-        agents = {}
-        for t in tools:
-            role = OWNER[t.__name__]
-            if role != "supervisor":
-                agents.setdefault(role, []).append(t)
-        continuing = self.pending_job
+        self.authorized_tools = []
+        self.active_operation = "supervisor"
+        first_request = self.requests
+        transfer = self.current.get("handoff", {})
+        revision = self.current.get("preparation")
+        tools = [tool for tool in tools if tool.__name__ not in self.recovery.blocked]
+        agents = self.agent_tools({tool.__name__: tool for tool in tools})
+        if transfer.get("final_only") or "Delegate" in self.recovery.blocked:
+            agents.clear()
+        usage.setdefault("tokens", self.token_ledger())
+        pending = self.pending_job
         self.pending_job = None
-        if self.mode == "legacy" or slots < 2 or len(tools) < 2:
-            agents = {}
-        if continuing and (continuing.role not in agents or len(tools) == 1):
-            continuing = None
+        if not self.board and pending and self.contract.get("artifact_fields"):
+            required = set(self.contract["artifact_fields"])
+            latest_refs = {step.get("ref") for step in self.workspace.steps[self.start_step:]
+                           if step["status"] == "ok"}
+            matches = [ref for ref in self.workspace.current_refs(revision)
+                       if ref in latest_refs and required <= self.workspace.read(ref).keys()]
+            if matches:
+                self.job = pending
+                self.return_task(TableReturn(reason="done", summary="成果字段已齐备，待主控核验"), revision)
+                pending = self.job = None
 
-        def invoke(role, job):
-            allowed = tools
-            source = messages
-            if job:
-                cards = [self.workspace.read(n) for n in job.refs]
-                if "preparation" in self.current and any(
-                    self.workspace.artifacts[n].revision
-                    != digest([self.workspace.scope, self.current["preparation"]])
-                    for n in job.refs
-                ):
-                    raise tool_protocol.ProtocolError(
-                        "stale_ref", "清洗口径已变更，请重算后再委派"
-                    )
-                allowed = agents[role]
-                self.job = job
-                if continuing is not None:
-                    allowed = [*allowed, ReturnControl]
-                    last = messages[-1]
-                    if last.type in ("tool", "human"):
-                        self.feedback.append(
-                            {"action": self.last_call, "result": last.content[:2200]}
-                        )
-                else:
-                    self.feedback = []
-                self.emit(
-                    "handoff", {"role": role, "refs": job.refs, "remaining": slots - 1}
-                )
-                # Rebuild isolated input from locked constraints and explicit references.
-                base = json.loads(messages[1].content)
-                base.pop("history", None)
-                if not any(t.__name__ == "RunPython" for t in allowed):
-                    base.pop("python_context", None)
-                if job.refs:
-                    base.pop("evidence_review", None)
-                base.update(
-                    current=self.current,
-                    assignment=job.model_dump(),
-                    evidence=cards,
-                    local_history=self.feedback[-4:],
-                )
-                source = [
-                    SystemMessage(
-                        content=messages[0].content
-                        + "\n本次仅负责："
-                        + ROLES[role][0]
-                        + "。委派目标服从原始需求和权限。依据 local_history 的结果和错误决定下一步，禁止重复相同调用。可用时以 ReturnControl 提前交还。独立计算可同批提交，交还控制权需单独调用。"
-                    ),
-                    HumanMessage(content=context.encode(base)),
-                ]
-            elif agents and continuing is None:
-                allowed = [*tools, Delegate]
-                routing = {r: [t.__name__ for t in ts] for r, ts in agents.items()}
-                extra = (
-                    "\n简单任务直接调用。复杂任务可用Delegate自主分工，按反馈调整。需要多步试验或纠错时给 max_steps 2至5，按实际难度选择。委派额外消耗一次请求，可用专家及工具："
-                    + context.encode(routing)
-                )
-                source = [
-                    SystemMessage(content=messages[0].content + extra),
-                    *messages[1:],
-                ]
-            try:
-                inputs, stats = context.fit(source, allowed, cfg.context_budget)
-            except ValueError:
-                if job:
-                    raise tool_protocol.ProtocolError(
-                        "context_limit", "请减少引用或直接调用工具"
-                    ) from None
-                if not agents:
-                    raise
-                agents.clear()
-                allowed = tools
-                inputs, stats = context.fit(messages, allowed, cfg.context_budget)
-            self.requests += 1
-            msg = invoke_tools(
-                model, allowed, inputs, stats, usage, role, timeout(), local
-            )
-            if job:
-                if len(msg.tool_calls)>1 and "preparation" in self.current:
-                    for c in msg.tool_calls:
-                        if c["name"]=="ReturnControl" or c["name"] not in {a.__name__ for a in allowed} or not assigned_reference(c,job.refs):
-                            raise tool_protocol.ProtocolError("invalid_batch","请仅提交授权工具和已分配引用")
-                    self.last_call={"batch":[c["name"] for c in msg.tool_calls]}
+        def left():
+            return slots - (self.requests - first_request)
+
+        def ask(role, allowed, source):
+            self.active_operation = role
+            self.authorized_tools = allowed
+            catalog = index(self.workspace, revision) if self.route == "table" else []
+            if self.route == "table" and self.goals.goals:
+                source[0] = SystemMessage(content=source[0].content +
+                    "。question 与 requirements.constraints 是原始验收依据。委派和探索不能改写用户条件，"
+                    "交还时说明证据对应的条件及缺口。")
+            pages = []
+            if self.board:
+                from .specialists import brief
+                packet = json.loads(source[1].content)
+                packet["workspace_state"] = self.board.snapshot(revision)
+                if self.transfer_note and self.transfer_note["version"] == digest(revision):
+                    packet["incoming_handoff"] = self.transfer_note
+                packet["results"] = brief(self.workspace, revision, cfg.context_budget // 5)
+                inline = {x["ref"] for x in packet["results"] if "facts" in x}
+                catalog = [entry for entry in catalog if entry[0] not in inline]
+                source[1] = HumanMessage(content=context.encode(packet))
+            if catalog:
+                pages = self.page_cache.setdefault((role, digest(revision)), [])
+                packet = json.loads(source[1].content)
+                packet["measurement_index"] = catalog
+                if pages:
+                    packet["metric_pages"] = pages
+                source = [SystemMessage(content=source[0].content +
+                    "。measurement_index 为 [ref,用途,指标数]。先复用成果，按需读取指标，不重复计算已有内容。"),
+                    HumanMessage(content=context.encode(packet)), *source[2:]]
+            allowed = [describe_schema(tool) for tool in allowed]
+            reused_page = False
+            if (self.board and not local and str(getattr(cfg, "model", "")).lower().startswith("deepseek")
+                    and left() > max(3, self.limits.report + 1)):
+                from .compression import compress
+                def summarize_older(schema, inputs, stats):
+                    self.requests += 1
+                    return invoke_tools(model, [schema], inputs, stats, usage,
+                                        "context_summary", timeout(), local)
+                source = compress(source, allowed, cfg.context_budget, role, revision,
+                                  self.summary_cache, summarize_older)
+                if catalog:
+                    packet = json.loads(source[1].content)
+            while True:
+                choices = allowed
+                if catalog and not reused_page and left() > 2 and self.budget.remaining("tools") > 1:
+                    choices = [*allowed, ReadEvidence]
+                try:
+                    inputs, stats = context.fit(source, choices, cfg.context_budget)
+                except ValueError as exc:
+                    raise tool_protocol.ProtocolError("context_limit", str(exc)) from None
+                self.requests += 1
+                msg = invoke_tools(model, choices, inputs, stats, usage, role, timeout(), local)
+                if not any(c["name"] == "ReadEvidence" for c in msg.tool_calls):
+                    return msg
+                if ReadEvidence not in choices or msg.invalid_tool_calls:
+                    raise tool_protocol.ProtocolError("invalid_page", "请使用已提供的证据页")
+                try:
+                    requests = [ReadEvidence.model_validate(c["args"]) for c in msg.tool_calls
+                                if c["name"] == "ReadEvidence"]
+                    unique = {(r.ref,r.offset):r for r in requests}
+                    if len(unique) >= self.budget.remaining("tools"):
+                        raise ValueError
+                    fetched = [page(self.workspace, revision, r) for r in list(unique.values())[:2]]
+                except ValueError:
+                    raise tool_protocol.ProtocolError("invalid_page", "核对当前版本的指标编号、偏移量与预算") from None
+                seen = self.read_index.setdefault((role, digest(revision)), set())
+                keys = {(data["ref"], data["offset"]) for data in fetched}
+                reused_page = keys <= seen
+                for data in fetched:
+                    if data in pages:
+                        pages.remove(data)
+                    key = data["ref"], data["offset"]
+                    if key not in seen:
+                        seen.add(key)
+                        self.budget.charge_tool()
+                        self.emit("evidence_read", dict(role=role, ref=data["ref"], offset=data["offset"]))
+                    pages.append(data)
+                packet["read_offsets"] = sorted(seen)
+                # Reviewing a previously read page is normal. Count only consecutive
+                # re-reads within the same assignment and unchanged output set.
+                stall_key = (self.task.id if self.task else role, digest(revision),
+                             tuple(self.workspace.current_refs(revision)))
+                self.read_stalls[stall_key] = self.read_stalls.get(stall_key, 0) + 1 if reused_page else 0
+                if reused_page:
+                    self.emit("evidence_reuse", dict(role=role, pages=sorted(keys)))
+                    packet["read_hint"] = "这些页已经读取，按现有证据继续计算或交还，不必重新核对。"
+                    if self.board and self.task and self.read_stalls[stall_key] >= self.limits.repeat_limit:
+                        self.hand_back(revision, "证据翻页未产生新信息，保留现有指标交给下一角色。", stalled=True)
+                        return None
+                del pages[:-2]
+                packet["metric_pages"] = pages
+                packet["read_status"] = dict(returned=len(fetched), pending=len(unique)-len(fetched),
+                    deferred=[c["name"] for c in msg.tool_calls if c["name"] != "ReadEvidence"],
+                    instruction="仅完成证据读取。复用已返回的指标，其他操作尚未执行。")
+                source[1] = HumanMessage(content=context.encode(packet))
+
+        while True:
+            if pending and pending.role in agents and not transfer.get("final_only") and (left() >= 2 or self.current.get("sql_repair")):
+                self.job = pending.model_copy(update={"refs": self.workspace.current_refs(revision)})
+                allowed = list(agents[pending.role])
+                if not self.current.get("sql_repair"):
+                    allowed.append(TableReturn)
+                source = self.specialist_context(messages, allowed, transfer, usage, left())
+                # A rejected response can be corrected without dispatching the same task again.
+                self.pending_job = self.job
+                msg = ask(pending.role, allowed, source)
+                if msg is None:
+                    pending = None
+                    continue
+                self.transfer_note = None
+                batch = msg.tool_calls
+                if len(batch) > 1 and revision is not None and not msg.invalid_tool_calls:
+                    if any(not call.get("id") or call["name"] not in {
+                        tool.__name__ for tool in allowed if tool is not TableReturn
+                    } or not assigned_reference(call, self.job.refs) for call in batch):
+                        raise tool_protocol.ProtocolError("invalid_batch", "批次含有未授权操作或成果")
+                    self.last_call = {"batch": [call["name"] for call in batch]}
                     return msg
                 call = tool_protocol.read_call(msg, allowed, require_id=True)
-                if call["name"] == "ReturnControl":
-                    try:
-                        reason = ReturnControl.model_validate(call["args"]).reason
-                    except ValidationError:
-                        raise tool_protocol.ProtocolError(
-                            "bad_return", "请核对交还原因"
-                        ) from None
-                    self.emit("agent_return", {"role": role, "reason": reason})
-                    self.job = None
-                    messages.append(
-                        HumanMessage(
-                            content=context.encode(
-                                {"returned_by": role, "reason": reason}
-                            )
-                        )
-                    )
-                    return invoke("supervisor", None)
-                if not assigned_reference(call,job.refs):
-                    raise tool_protocol.ProtocolError(
-                        "unassigned_ref", "专家只能使用委派时显式列出的 refs"
-                    )
-                self.last_call = {"tool": call["name"], "args": call["args"]}
-                if job.max_steps > 1:
-                    self.pending_job = job.model_copy(
-                        update={"max_steps": job.max_steps - 1}
-                    )
-            return msg
+                self.active_operation = call["name"]
+                if call["name"] != "ReturnControl":
+                    if not assigned_reference(call, self.job.refs):
+                        raise tool_protocol.ProtocolError("unassigned_ref", "仅可使用当前版本的成果")
+                    self.last_call = {"tool": call["name"], "args": call["args"]}
+                    return msg
+                try:
+                    result = TableReturn.model_validate(call["args"])
+                except ValidationError as exc:
+                    raise tool_protocol.ProtocolError.invalid("bad_return", exc) from None
+                self.return_task(result, revision)
+                agents = self.agent_tools({tool.__name__: tool for tool in tools})
+                pending = self.pending_job = self.job = None
+                if left() < 1:
+                    raise tool_protocol.ProtocolError("no_capacity", "本次交接预算已耗尽")
+                continue
 
-        if continuing:
-            refs = list(continuing.refs)
-            if messages[-1].type == "tool":
-                obs = json.loads(messages[-1].content)
-                if obs.get("ref") in self.workspace.cards and obs["ref"] not in refs:
-                    refs.append(obs["ref"])
-            if "preparation" in self.current:
-                rev = digest([self.workspace.scope, self.current["preparation"]])
-                refs = [n for n in refs if self.workspace.artifacts[n].revision == rev]
-            # Keep a final request for the supervisor. Returning control cannot nest delegation.
-            agents_for_role = continuing.role
-            return invoke(
-                agents_for_role, continuing.model_copy(update={"refs": refs[-5:]})
-            )
-        if not agents:
-            return invoke("supervisor", None)
-        # The parent SQL graph owns the durable checkpoint. Never inherit its
-        # sync saver settings or serialize ephemeral callbacks/model clients.
-        return Context().run(team_graph().invoke, {"invoke": invoke, "agents": agents})[
-            "decision"
-        ]
+            if pending:
+                self.end_task("superseded", "当前角色没有可执行的操作")
+                pending = None
+            if self.board and self.backlog and agents and left() >= 2:
+                ready = self.next_assignment(revision, agents)
+                if ready:
+                    assignment, ids = ready
+                    pending = self.assign_task(assignment, revision, ids)
+                    self.emit("handoff",dict(role=pending.role,task_id=self.task.id,remaining=left(),
+                                             refs=list(self.workspace.current_refs(revision))))
+                    continue
+            if self.transfer_note and self.transfer_note["version"] == digest(revision):
+                if self.transfer_note["stalled"] and len(agents) > 1:
+                    agents.pop(self.transfer_note["role"], None)
+            allowed = [tool for tool in tools if tool.__name__ in SUPERVISOR_TOOLS
+                       and (tool.__name__ != "ProfileDataset" or (left() >= 2 and not transfer.get("final_only")))]
+            schema = None
+            if left() >= 2 and agents:
+                schema = delegation_schema(agents, self.board is not None)
+                allowed.append(schema)
+            if not allowed:
+                raise tool_protocol.ProtocolError("no_capacity", "没有可继续执行的主控操作")
+            source = self.supervisor_context(messages, agents if schema else {}, transfer)
+            msg = ask("supervisor", allowed, source)
+            if not msg.tool_calls:
+                tool_protocol.read_call(msg, allowed)
+            if any(call["name"] not in {tool.__name__ for tool in allowed} for call in msg.tool_calls):
+                raise tool_protocol.ProtocolError("role_scope", "主控仅可查看概况、调度或验收")
+            if not any(call["name"] == "Delegate" for call in msg.tool_calls):
+                return msg
+            self.active_operation = "Delegate"
+            if self.board and len(msg.tool_calls)>1 and not msg.invalid_tool_calls:
+                try:
+                    planned = [schema.model_validate(c["args"]) for c in msg.tool_calls
+                               if c["name"] == "Delegate" and c.get("id")]
+                    if len(planned) != len(msg.tool_calls) or len(planned) > left():
+                        raise ValueError
+                    jobs = [(digest(revision),Assignment.model_validate(x.model_dump(exclude={"goal_ids"})),
+                             self.board.assign(x.goal_ids,revision)) for x in planned]
+                    self.backlog = jobs[1:] + [job for job in self.backlog if job not in jobs]
+                except ValueError:
+                    raise tool_protocol.ProtocolError("bad_plan","仅批量提交独立委派，核对目标编号和剩余预算") from None
+                msg = msg.model_copy(update={"tool_calls":msg.tool_calls[:1]})
+            wire = tool_protocol.read_call(msg, allowed, require_id=True)
+            try:
+                draft = schema.model_validate(wire["args"])
+                assignment = Assignment.model_validate(draft.model_dump(exclude={"goal_ids"}))
+            except ValidationError as exc:
+                raise tool_protocol.ProtocolError.invalid("bad_handoff", exc) from None
+            pending = self.assign_task(assignment, revision, getattr(draft, "goal_ids", ()))
+            self.emit("handoff", {"role": pending.role, "task_id": self.task.id,
+                                  "refs": list(self.workspace.current_refs(revision)), "remaining": left()})
+
+    def observe_node(self, node):
+        op = node["step"]["op"]
+        if node["status"] != "ok":
+            self.recover(op, "invalid_experiment", signature=digest(node["step"]))
+            return
+        ref = node["id"]
+        parents = [node["step"].get(key) for key in ("parent", "other")]
+        summary = dict(ref=ref, op=op, method=node["result"].get("method", "experiment"))
+        self.workspace.publish(ref, op, node, summary,
+                               [n for n in parents if n in self.workspace.cards],
+                               revision=self.current.get("preparation"))
+        if self.workspace.steps and self.workspace.steps[-1]["tool"] == op:
+            self.workspace.steps[-1]["ref"] = ref
+        self.recover(op, evidence=digest([node["step"], summary["method"]]))
 
     def plan_tree(self, ctx, request, operations, limit):
-        """JSON planning adapter; the holdout never enters either model input."""
+        """Adapt experiment nodes to the same assignment and tool authorization rules."""
         self.job = None
         pending = self.tree_job
         self.tree_job = None
         slots = ExecutionLoop(min(self.limits.exploration_plans, limit)).available(self.requests)
-        if slots <= 0:
-            return {"steps": [{"op": "finish", "why": "模型调用预算用尽"}]}
-        agents = {}
-        if self.mode != "legacy" and slots >= 2:
-            for op in operations:
-                role = OWNER[op]
-                if role != "supervisor":
-                    agents.setdefault(role, []).append(op)
-
-        def invoke(role, job):
-            body = dict(ctx)
-            if job:
-                index = {
-                    n["id"]: n for n in ctx["history"] if n.get("status", "ok") == "ok"
-                }
-                if any(n not in index for n in job.refs):
-                    raise tool_protocol.ProtocolError(
-                        "missing_ref", "请只委派成功的历史节点"
-                    )
-                body.update(
-                    assignment=job.model_dump(),
-                    allowed_ops=agents[role],
-                    history=[index[n] for n in job.refs],
-                    rejected=[
-                        n
-                        for n in ctx["history"][pending[1] :]
-                        if n.get("status") == "rejected"
-                    ]
-                    if pending
-                    else [],
-                )
-                self.emit(
-                    "handoff", {"role": role, "refs": job.refs, "remaining": slots - 1}
-                )
-            elif agents:
-                body["available_agents"] = agents
-                body["request_slots"] = slots
-                if getattr(self, "correction", None):
-                    body["correction"] = self.correction
-            self.requests += 1
-            answer = request(body)
-            if not isinstance(answer, dict):
-                raise tool_protocol.ProtocolError("bad_plan", "需要 JSON 对象")
-            if (
-                job
-                and pending
-                and answer.get("return_control") in ("done", "blocked", "other_role")
-            ):
-                self.emit(
-                    "agent_return", {"role": role, "reason": answer["return_control"]}
-                )
-                agents.clear()
-                return invoke("supervisor", None)
-            if job:
-                steps = answer.get("steps")
-                if (
-                    not isinstance(steps, list)
-                    or not 1 <= len(steps) <= 3
-                    or any(
-                        not isinstance(s, dict)
-                        or s.get("op") not in agents[role]
-                        or any(
-                            s.get(k) and s[k] not in job.refs
-                            for k in ("parent", "other")
-                        )
-                        for s in steps
-                    )
-                ):
-                    raise tool_protocol.ProtocolError(
-                        "wrong_scope", "专家越权，请调整委派或直接返回步骤"
-                    )
-                self.job = job
-                if job.max_steps > 1:
-                    self.tree_job = (
-                        job.model_copy(update={"max_steps": job.max_steps - 1}),
-                        len(ctx["history"]),
-                    )
-            return answer
-
+        revision = self.current.get("preparation")
+        agents = self.agent_tools({op: op for op in operations if op not in SUPERVISOR_TOOLS})
+        nodes = [node for node in ctx["history"] if node.get("status", "ok") == "ok"
+                 and not node.get("closed")]
+        refs = [node["id"] for node in nodes]
+        direct = [op for op in ("profile", "prune", "finish")
+                  if op == "finish" or (op in operations and op not in self.recovery.blocked)]
+        operation = "supervisor"
         try:
-            if pending and pending[0].role in agents:
-                job, start = pending
-                refs = [
-                    *job.refs,
-                    *[
-                        n["id"]
-                        for n in ctx["history"][start:]
-                        if n.get("status", "ok") == "ok"
-                    ],
-                ]
-                return invoke(job.role, job.model_copy(update={"refs": refs[-5:]}))
-            answer = Context().run(
-                team_graph().invoke, {"invoke": invoke, "agents": agents}
-            )["decision"]
-            self.correction = None
-            return answer
-        except tool_protocol.ProtocolError as exc:
-            self.correction = str(exc)
-            self.emit("tool_repair", {"hint": str(exc)})
-            raise
+            while slots > 0:
+                expert = pending and pending.role in agents
+                allowed = agents[pending.role] if expert else direct
+                role = pending.role if expert else "supervisor"
+                body = dict(ctx, history=nodes[-8:], request_slots=slots)
+                body["correction"] = getattr(self, "correction", None)
+                roles = {} if expert or slots < 2 else {r: ROLES[r][0] for r in agents}
+                if expert:
+                    body["assignment"] = self.contract
+                    body["authorized_evidence"] = refs
+                    self.tree_job = pending
+                else:
+                    body["task_ledger"] = self.task_summary()
+                operation = role
+                self.requests += 1
+                slots -= 1
+                name, args = request(body, role, allowed, roles)
+                if name not in ("Delegate", "ReturnControl", "ExplorationSteps"):
+                    raise tool_protocol.ProtocolError("unavailable", "实验工具未注册")
+                if name == "Delegate" and roles:
+                    operation = name
+                    assignment = Assignment.model_validate(args)
+                    if assignment.role not in roles:
+                        raise tool_protocol.ProtocolError("unavailable_role", "该角色无可用工具")
+                    pending = self.assign_task(assignment, revision)
+                    self.emit("handoff", {"role": pending.role, "task_id": self.task.id, "refs": refs})
+                    continue
+                if name == "ReturnControl" and expert:
+                    result = TableReturn.model_validate(args)
+                    self.job = pending
+                    self.return_task(result, revision)
+                    pending = self.job = self.tree_job = None
+                    continue
+                steps = args.get("steps", [])
+                if name != "ExplorationSteps" or not steps or any(
+                    step["op"] not in allowed
+                    or any(step.get(k) and step[k] not in refs for k in ("parent", "other"))
+                    for step in steps
+                ):
+                    raise tool_protocol.ProtocolError("wrong_scope", "请使用授权操作和有效成果编号")
+                if expert:
+                    self.job = pending.model_copy(update={"refs": refs})
+                    self.tree_job = self.job
+                self.correction = None
+                return {"steps": steps}
+        except (tool_protocol.ProtocolError, ValidationError) as exc:
+            event = self.recover(operation, getattr(exc, "code", "invalid_arguments"), handoff=True)
+            self.correction = str(exc)[:160]
+            self.emit("tool_repair", {"hint": self.correction})
+            if event["action"] == "stop":
+                slots = 0
+            else:
+                raise
+        self.end_task("blocked", "探索规划结束")
+        return {"steps": [{"op": "finish", "why": "探索规划结束，保留已验证成果"}]}
 
-    def execute(self, tool, fn):
-        role = OWNER[tool]
-        if self.job and role != self.job.role:
+    def requires_delegation(self):
+        return True
+
+    def authorize(self, tool):
+        if tool in self.recovery.blocked:
+            raise ValueError("当前输入下该操作已暂停，请改用其他可用能力")
+        owner = OWNER[tool]
+        if self.job and (tool not in self.agent_specs[self.job.role].tools if self.board else owner != self.job.role):
             raise ValueError("工具超出委派范围")
+        if not self.job and tool not in SUPERVISOR_TOOLS:
+            raise ValueError("分析操作必须委派给专业 Agent")
+
+    def execute(self, tool, fn, *, arguments=None, replay=False):
+        if not replay:
+            self.authorize(tool)
+        if self.route == "exploration":
+            self.budget.charge_tool()
+        role = self.job.role if self.job else ("workflow" if replay else "supervisor")
+        started = monotonic()
+        call = ToolCall(id=f"C{len(self.workspace.steps)+1}", role=role, name=tool,
+                        task_id=self.task.id if self.task else None, arguments=arguments or {},
+                        revision=digest([self.workspace.scope, self.current.get("preparation")]))
+        event = call.model_dump(exclude={"arguments"})
+        self.emit("tool_call", event)
         step = {
             "index": len(self.workspace.steps) + 1,
             "role": role,
@@ -645,14 +903,39 @@ class Harness:
         except Exception:
             step["status"] = "error"
             self.emit("agent_step", step.copy())
+            self.emit("tool_result", ToolResult(call_id=call.id, status="error",
+                      error_code="execution_error", duration_ms=int((monotonic()-started)*1000)).model_dump())
             raise
         step["status"] = "ok"
         if isinstance(result, dict) and isinstance(result.get("ref"), int):
             step["ref"] = result["ref"]
         self.emit("agent_step", step.copy())
+        self.emit("tool_result", ToolResult(call_id=call.id, status="ok",
+                  refs=(step["ref"],) if "ref" in step else (),
+                  duration_ms=int((monotonic()-started)*1000)).model_dump())
         return result
 
     def attach(self, outcome):
+        if self.task:
+            self.end_task("reviewing" if any(step.get("ref") for step in self.workspace.steps[self.start_step:])
+                          else "blocked", "分析轮次结束",
+                          [step["ref"] for step in self.workspace.steps[self.start_step:] if step.get("ref")])
         if outcome[2] is not None:
-            outcome[2]["workspace"] = self.workspace.manifest()
+            result = outcome[2]
+            accepted = {result.get("summary", {}).get("ref")}
+            verification = result.get("verification", {})
+            for evidence in verification.get("coverage", []):
+                accepted.add(evidence.get("ref"))
+            if outcome[0] == "succeeded" and verification.get("partial") is False:
+                for task_id, events in self.ledger.events.items():
+                    latest = events[-1]
+                    if latest.state == "reviewing" and latest.refs and set(latest.refs) <= accepted:
+                        self.ledger.transition(task_id, "completed", refs=latest.refs)
+            result["workspace"] = self.workspace.manifest()
+            if self.board:
+                result["workspace"]["board"] = self.board.manifest()
+            if self.goals.goals:
+                self.goals.bind(digest([self.workspace.scope, result.get("preparation", {})]))
+                result["workspace"].update(goals=self.goals.snapshot(), reviews=self.goals.history)
+            outcome[2]["workspace"]["tasks"] = self.ledger.manifest()
         return outcome

@@ -66,10 +66,21 @@ if __name__ == "__main__":
         phase = "output"
         if "result" not in scope:
             raise NameError(name="result")
-        raw = json.dumps(
-            scope["result"],
-            default=lambda x: x.item() if isinstance(x, np.generic) else None,
-        )
+        def encode_summary(value):
+            if isinstance(value, np.generic):
+                return value.item()
+            if isinstance(value, (np.ndarray, pd.Series, pd.DataFrame)):
+                if value.size > 80:
+                    raise OverflowError()
+                if isinstance(value, np.ndarray):
+                    return value.tolist()
+                if isinstance(value, pd.Series):
+                    return [[str(k), v] for k, v in value.items()]
+                return [[f"{i} / {k}", v] for i, row in zip(value.index, value.itertuples(index=False, name=None))
+                        for k, v in zip(value.columns, row)]
+            raise TypeError()
+
+        raw = json.dumps(scope["result"], default=encode_summary, ensure_ascii=False)
         response = {"raw": raw if len(raw) <= 12000 else "", "audit": audit}
     except Exception as exc:  # noqa: BLE001 - sanitize all analysis errors
         tb = exc.__traceback__

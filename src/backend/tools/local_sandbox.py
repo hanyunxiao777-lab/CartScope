@@ -127,6 +127,10 @@ def stage(sid):
     return target
 
 
+class NestedContainerError(OSError):
+    """An AppContainer cannot create a nested AppContainer."""
+
+
 def run(payload):
     if sys.platform != "win32" or sys.maxsize < 2**32:
         raise OSError("requires Windows x64")
@@ -184,14 +188,22 @@ def run(payload):
         ]
 
     with ExitStack() as stack:
+        parent = P()
+        check(adv.OpenProcessToken(P(-1), 8, ref(parent)))
+        stack.callback(k.CloseHandle, parent)
+        nested, size = D(), D()
+        check(adv.GetTokenInformation(parent, 29, ref(nested), 4, ref(size)))
+        if nested.value:
+            raise NestedContainerError("Nested AppContainer")
         sid = P()
         name = "DataPilot.Numeric.v1"
-        hr = user.CreateAppContainerProfile(name, name, name, None, 0, ref(sid))
-        if hr == -2147024713:  # HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)
-            hr = user.DeriveAppContainerSidFromAppContainerName(
-                "DataPilot.Numeric.v1", ref(sid)
-            )
-        if hr:
+        # This worker needs an identity, not a writable user profile.
+        # Derive the same SID on every launch, including restricted logons.
+        derive = user.DeriveAppContainerSidFromAppContainerName
+        derive.argtypes = [c.c_wchar_p, c.POINTER(P)]
+        derive.restype = c.c_int32
+        hr = derive(name, ref(sid))
+        if hr or not sid.value:
             raise OSError(hr, "AppContainer SID")
         stack.callback(adv.FreeSid, sid)
         label = c.c_wchar_p()

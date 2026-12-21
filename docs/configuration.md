@@ -1,12 +1,12 @@
 # CartScope 配置与文件保存说明
 
-应用显示名称已更新。沿用 `.datapilot/`、`datapilot.db` 和 `DATAPILOT_*` 环境变量，已有配置、会话和数据库无需迁移。
+默认配置见 [config.example.ini](../config.example.ini)。本地配置、数据库、模型密钥和上传文件均不随源码分发。
 
-## 先找到生效的文件
+## 配置文件
 
 在项目根目录双击 `start.cmd`。首次启动若缺少 `config.ini`，脚本会复制 [config.example.ini](../config.example.ini)。以后只改自己的 `config.ini`，保存后重启。直接运行 `python run.py` 需要先准备好该文件。程序不自动加载 .env。
 
-已有配置请合并缺少的字段，避免重复同名段，也不要整份覆盖，否则可能换到新的空数据库。模型、数据库和工作目录由 [Settings.load](../src/backend/config.py) 解析。
+配置由 [Settings.load](../src/backend/config.py) 读取。修改已有配置前请核对数据目录和数据库名称。
 
 ## 应用与数据库
 
@@ -18,7 +18,7 @@ mode = hosted
 data_dir = .datapilot
 
 [database]
-type = sqlite
+external_enabled = false
 filename = datapilot.db
 ```
 
@@ -26,7 +26,7 @@ filename = datapilot.db
 
 ## 配置模型和 API
 
-默认模型示例适用于当前项目的 DeepSeek 调用方式。模型名按你的服务实际提供的名称填写。
+下例使用 DeepSeek 服务。模型 ID 和接口地址须与服务商提供的信息一致。
 
 ```ini
 [llm]
@@ -35,7 +35,7 @@ base_url = https://api.deepseek.com
 api_key_env = DEEPSEEK_API_KEY
 ```
 
-- api_key_env 填环境变量名。密钥只设在本机环境变量中。进程环境优先，Windows 下还会读取当前用户的环境变量。旧字段 dashscope_base_url 仍可用，base_url 非空时优先。
+- `api_key_env` 指定存放密钥的环境变量名。程序优先读取当前进程的环境变量，在 Windows 上还会读取用户环境变量。请勿在模板中填写密钥。
 - 在 [app] 中用 mode = demo 启动本地规则，或 mode = hosted 使用配置模型。DATAPILOT_MODEL_MODE 优先。表格分析还要求本轮授权，demo 也可按次授权。授权后模型会接收问题、字段和必要的摘要。
 - 其他托管服务需要兼容当前的工具调用和请求参数。只换地址不能保证兼容。前端的本机选择仅用于表格会话。
 
@@ -45,16 +45,17 @@ api_key_env = DEEPSEEK_API_KEY
 
 ```ini
 [local_llm]
-model = qwen3.5-9b-mtp
-base_url = http://127.0.0.1:8089/v1
+tool_protocol = auto
+model = gemma-4-26b-a4b-ud-q3_k_m
+base_url = http://127.0.0.1:8091/v1
 thinking = true
 api_key_env =
 ```
 
-在表格对话中选择「本机模型」，授权本轮使用模型。需要自定义 Python 计算时再授权代码执行。SDK 继续使用 `local_9b=True` 和 `allow_model=True`。本机端口与工作台默认端口 8765 相互独立。
+在表格对话中选择「本机模型」，授权本轮使用模型。需要自定义 Python 计算时再授权代码执行。SDK 使用 `local_9b=True` 和 `allow_model=True`。本机端口与工作台默认端口 8765 相互独立。
 
 - 不填本段时沿用上面的默认值。本机入口只接受 127.0.0.1、localhost 或 [::1]。如本地服务要求认证，单独填写本机密钥环境变量名，留空时发送占位值 local-only。
-- 对名称以 qwen 开头的模型，thinking 控制 chat_template_kwargs.enable_thinking。其他本机模型由推理服务控制思考行为。开启时使用流式调用并计量思考时间。请确认服务支持流式工具调用。
+- `thinking` 控制本地推理请求的思考设置，实际行为取决于模型和推理服务。请确认服务支持流式响应及所选工具调用协议。
 - 本机分析的规划时间下限为 150 秒，单次工具请求超时下限为 45 秒。Python 执行限制见[本机沙箱](../src/backend/tools/local_sandbox.py)。
 
 ## 案例库
@@ -69,7 +70,7 @@ api_key_env =
 - 重启后手动点击「同步向量索引」。该操作会将所有有效案例的标题和正文发送给向量模型，可能产生费用。Milvus 仅存带工作区编号的 ID 和向量。新案例在同步前只参与本地召回。索引默认 IVF_FLAT，nlist 为 8，nprobe 为 4。可选 FLAT。使用 COSINE，min_score 默认 0.55，仅用于向量候选，两路按倒数排名融合。
 - 试检索和已授权在线分析会在有可用索引时向嵌入服务发送问题。本机模型对话只走本地案例检索。离线工作流重放不引入新案例。服务异常退回本地匹配。原文在 da_cases，随 SQLite 或 PostgreSQL 持久化。分库迁移后需重新同步索引。
 - 删除后立即停止引用，下一次同步清理当前集合的待删向量。历史报告和已发送的模型请求不会随之删除。案例仅为方法参考，不能证明当前数据的结论。通用问题缺少业务关键词时可能无匹配。
-- API 使用 /api/v1/cases 列出或新增，DELETE /api/v1/cases/{id} 删除，POST /api/v1/cases/search 试检索，POST /api/v1/cases/index 同步。沿用工作台会话和 CSRF 保护。后端见 [case_rag.py](../src/backend/agents/case_rag.py)。
+- API 使用 /api/v1/cases 列出或新增，DELETE /api/v1/cases/{id} 删除，POST /api/v1/cases/search 试检索，POST /api/v1/cases/index 同步。使用工作台会话和 CSRF 保护。后端见 [case_rag.py](../src/backend/agents/case_rag.py)。
 
 ## 运行环境变量
 
@@ -79,9 +80,9 @@ api_key_env =
 | DATAPILOT_MODEL_MODE | 覆盖模型模式 demo 或 hosted |
 | DATAPILOT_CONTEXT_BUDGET | 覆盖上下文预算，最小值 2048 |
 | DATAPILOT_DATABASE_URL | 仅本地模式支持 SQLite URL。会覆盖 filename，执行迁移前须取消设置 |
-| DATAPILOT_DB | 旧单库兼容检查，仅接受 sqlite，建议留空 |
+| DATAPILOT_DB | 仅接受 sqlite，通常留空 |
 
-数据库开关仍由 config.ini 管理。外部数据库登录名、实际库名和模型供应商密钥变量不会随项目目录重命名。旧启动脚本中的环境变量前缀应同步改为 DATAPILOT_。
+数据库模式由 `[database]` 中的 `external_enabled` 控制。
 
 ## 修改数据库和数据目录
 
@@ -94,7 +95,7 @@ api_key_env =
 
 启用前在两个专用空库配置 host、port、user、database，将密码填入 password_env 指定的环境变量。默认名称为 DATAPILOT_MYSQL_PASSWORD 和 DATAPILOT_POSTGRESQL_PASSWORD。服务启动时自动建表，任一连接失败均不会切回本地。外部模式仍需要工作目录用于临时文件和可重建缓存。
 
-原有 database.type、分库 enabled 和外部 DATAPILOT_DATABASE_URL、DATAPILOT_DB 选择方式已退出使用。旧单库外部选择会报错。本地仍兼容 SQLite URL 覆盖，迁移前须清除覆盖。默认目录和文件已统一为 `.datapilot/datapilot.db`。升级旧安装前请先停服、备份并迁移原库和工作文件，避免误建空库。
+迁移数据库前，清除 `DATAPILOT_DATABASE_URL` 覆盖，并备份数据库和工作目录。
 
 **切换开关不会搬迁历史。** 先看[双模式持久化与迁移](reference/storage.md)，按源库模式完成旧文件补录和迁移。
 
@@ -121,21 +122,26 @@ api_key_env =
 | analysis/ | SQL 分析快照 | 与工作数据分开生成，可能包含业务数据 |
 | uci/ | 示例数据与发布清单 | 仅使用 UCI 功能时需要 |
 
-表结构见 [store.py](../src/backend/store.py)，上传、下载和会话管理见 [api.py](../src/backend/api.py)。项目根目录的 .cache/ 包含运行库和本机临时文件，tests/results/ 仅存两份测试结果。
+表结构见 [store.py](../src/backend/store.py)，上传、下载和会话管理见 [api.py](../src/backend/api.py)。`tests/results/` 仅提供 UCI 公开数据的测试汇总。
 
 **备份与恢复**：先停止服务和独立 worker，复制完整工作数据目录，包括存在的 SQLite 辅助文件，再单独保存私人配置。外部数据库需另外备份。恢复时先还原目录与数据库，确认连接、路径和模型配置后再启动。自定义工作目录建议放在仓库外，避免误提交。
 
-## Harness
+## Agent 执行预算
 
-在 config.ini 的 `[harness]` 中设置单轮上限。修改后重启。未指定的键使用 src/backend/agents/harness.py 中 Limits 的默认值。
+在 config.ini 的 `[harness]` 中设置单轮上限。修改后重启。未指定的键使用 src/backend/agents/policy.py 中 Limits 的默认值。
 
 | 配置 | 默认 | 用途 |
 |---|---:|---|
-| plans / tools | 18 / 36 | 表格规划请求和工具调用分别计数，批量调用逐项扣减 |
-| corrections / report | 4 / 2 | 纠错额外请求额度和探索报告生成上限 |
+| turn_tokens / output_tokens | 0 / 4096 | 表格分析每轮输入和输出合计上限（0 关闭总量限制）、单次生成上限。包含需求识别、专家、实验规划及报告。 |
+| plans / tools | 26 / 48 | 表格规划请求和工具调用分别计数，批量调用逐项扣减 |
+| corrections / report | 6 / 3 | 纠错额外请求额度和探索报告生成上限 |
 | python_calls | 0 | 共享工具额度，正数则额外限制实际 Python 执行次数，仍需授权 |
-| repeat_limit | 3 | 相同调用的重复限制 |
+| repeat_limit | 3 | 无新证据时，同一调用签名触发熔断的次数 |
+| consecutive_failure_limit / handoff_failure_limit | 3 / 3 | 同一工具同类错误、交接或协议错误的连续次数 |
+| no_progress_limit | 5 | 连续无新证据的操作数，跨工具统计 |
+| replan_limit | 2 | 没有新证据时最多重新调度的次数 |
+| sql_rewrites | 3 | 同一只读查询允许的改写次数，权限拒绝直接停止。 |
 | sql_steps / exploration_plans | 8 / 10 | SQL 非终止步骤和深度探索规划次数 |
 | experiment_repairs / invalid_experiments | 2 / 2 | 实验规划参数修复和无效实验额度，训练本身另受实验预算限制 |
 
-这些设置不会延长模型超时、绕过沙箱或开放测试集。候选特征由模型根据数据与验证证据选择，模型也可另提假设或停止。超时不会触发按字段名自动补做的对照实验。
+模型超时、工具权限和测试集访问限制独立于调用预算。

@@ -52,6 +52,12 @@ def training_view(work, opt, task):
                 raise ValueError("禁止使用目标或事后字段关联")
             transform(tables, step)
             continue
+        if step.op == "fill":
+            before = tables[0][x].astype("string")
+            transform(tables, step)
+            if not before.equals(tables[0][x].astype("string")):
+                raise ValueError("填充改变了数据，请保留缺失值并在训练分区处理")
+            continue
         if step.op not in {
             "add",
             "difference",

@@ -53,7 +53,7 @@ class Ask(Body):
     static_lookup: bool = False
     auxiliary: list[str] = Field(default_factory=list,max_length=4)
     allow_code: bool = False
-    orchestration: Literal["auto", "legacy"] = "auto"
+    orchestration: Literal["auto"] = "auto"
     explore: Exploration | None = None
     analysis: Research | CompareModels | None = None
     session_id: str

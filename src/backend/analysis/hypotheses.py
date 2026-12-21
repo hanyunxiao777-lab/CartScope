@@ -315,7 +315,7 @@ def explore_open(
                     raise ValueError("已验证，请选另一假设或结束")
                 seen.add(key)
                 spec = freeze(train, a.x, a.y, a.op)
-                initial = team.execute(a.op, lambda: estimate(train, spec)) if team else estimate(train, spec)
+                initial = team.execute(a.op, lambda: estimate(train, spec), arguments=raw, replay=bool(workflow)) if team else estimate(train, spec)
                 node.update(
                     status="ok",
                     result={
@@ -332,6 +332,8 @@ def explore_open(
                     else "字段或提案结构无效"
                 }
             nodes.append(node)
+            if team:
+                team.observe_node(node)
             emit("tool", {"tool": node["step"]["op"], "reason": node["step"]["why"]})
         if done:
             break
@@ -339,7 +341,7 @@ def explore_open(
     if test is not None:
         if team:
             team.job = None
-            team.execute('confirm', lambda: confirm(nodes, test))
+            team.execute('confirm', lambda: confirm(nodes, test), replay=True)
         else:
             confirm(nodes, test)
         for n in nodes:

@@ -167,7 +167,7 @@ def router(db):
         with db.engine.connect() as cx:
             checkpoints = set(cx.scalars(select(table_checkpoints.c.id).where(table_checkpoints.c.sid == sid)))
             rows = cx.execute(
-                select(runs.c.id, runs.c.parent, runs.c.status, runs.c.payload)
+                select(runs.c.id, runs.c.parent, runs.c.status, runs.c.payload, runs.c.reply)
                 .where(runs.c.sid == sid)
                 .order_by(runs.c.created)
             ).mappings()
@@ -177,6 +177,7 @@ def router(db):
                     "parent": r["parent"],
                     "status": r["status"],
                     "checkpoint": r["id"] in checkpoints,
+                    "failure_report": (r["reply"] or {}).get("failure_report"),
                     "retry_of": r["payload"].get("retry_of"),
                     "connection_id": r["payload"].get("connection_id", ""),
                     "local_9b": r["payload"].get("local_9b", False),

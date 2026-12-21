@@ -27,10 +27,32 @@ function summarizeEvent(k,d){
  if(k==='verify')return d.gaps?.join('，')||'通过'
  return d.reason||''
 }
+const FailureReport={
+ props:['turn'],
+ computed:{info(){return this.turn.failure_report||{}}},
+ methods:{label(name){return calls[name]||({RunPython:'Python 计算',TransformFrame:'表格变换',RunSQL:'SQL 查询'})[name]||name}},
+ template:`<article class="failure-report" role="status">
+ <small>分析报告 · 未完成</small><h2>{{turn.question}}</h2>
+ <h3>{{info.phase?'最后阶段 · '+info.phase:'本轮未完成'}}</h3>
+ <p>{{info.reason||'本轮没有生成可核验的分析结果。'}}</p>
+ <p v-if="info.last_error">最近报错的工具 · {{label(info.last_error)}}</p>
+ <template v-if="info.gaps?.length"><h3>未通过的检查</h3>
+ <ul><li v-for="gap in info.gaps">{{gap}}</li></ul></template>
+ <template v-else-if="info.objectives?.length"><h3>尚未完成整体验收的目标</h3>
+ <ul><li v-for="goal in info.objectives">{{goal}}</li></ul></template>
+ <template v-if="Object.keys(info.completed||{}).length">
+ <h3>已执行成功的步骤</h3>
+ <ul><li v-for="(n,key) in info.completed" :key="key">{{label(key)}} × {{n}}</li></ul>
+ <p>这些步骤已运行成功，结果尚未通过整体验收。</p></template>
+ <p v-if="info.tool_errors">期间有 {{info.tool_errors}} 次工具调用报错，其中可能包含已恢复的步骤。</p>
+ <h3>下一步</h3><p>{{info.next_step||'请返回对话，检查数据和问题后重试。'}}</p>
+ <p v-if="turn.checkpoint">本轮已保存实验进度，可返回对话恢复。</p>
+ </article>`
+}
 const ChatStudio={
  props:['attachment','request'],emits:['lock','remember','forget'],
  components:{BranchEditor:window.BranchEditor,AdaptivePanel:window.AdaptivePanel},
- data(){return {versions:[],auxiliary:[],frameVersion:0,staticLookup:false,allowCode:false,deep:false,meaning:'',recipe:'',related:'',leftKey:'',rightKey:'',branch:0,budget:15,tree:true,bars:true,saving:false,pinned:'',focus:0,control:0,sid:'',parent:'',question:this.attachment?.draft||'',allow:false,provider:this.$root.providerId||(!this.$root.cfg.configured?'local':''),busy:false,turns:[],error:'',pause:null,result:null,idx:0,job:'',state:'',closed:false,profile:null,progress:[],stream:null,pending:'',view:0,style:'bar',eventLabels,labels:taskLabels}},
+ data(){return {failureTurn:null,versions:[],auxiliary:[],frameVersion:0,staticLookup:false,allowCode:false,deep:false,meaning:'',recipe:'',related:'',leftKey:'',rightKey:'',branch:0,budget:15,tree:true,bars:true,saving:false,pinned:'',focus:0,control:0,sid:'',parent:'',question:this.attachment?.draft||'',allow:false,provider:this.$root.providerId||(!this.$root.cfg.configured?'local':''),busy:false,turns:[],error:'',pause:null,result:null,idx:0,job:'',state:'',closed:false,profile:null,progress:[],stream:null,pending:'',view:0,style:'bar',eventLabels,labels:taskLabels}},
  computed:{
   local(){return this.provider==='local'},
   modelLabel(){return this.local?this.$root.cfg.local_model:this.$root.providerLabel},
@@ -109,6 +131,7 @@ const ChatStudio={
       }
       const last=this.turns.at(-1)
       const prior=this.turns.filter(t=>t.status==='succeeded').at(-1)
+      if(last?.failure_report||last?.status==='failed'){this.showFailure(last);return}
       if(prior&&!['queued','running','needs_input'].includes(last.status)){this.track(prior.id);await this.show(prior.id)}
       if(last&&['queued','running','needs_input'].includes(last.status)){this.pending=last.question;await this.follow(last.id)}
     }else{
@@ -182,7 +205,9 @@ const ChatStudio={
       this.pending=t.question;this.result=null;this.parent='';await this.follow(r.run_id)
     }catch(e){this.error=e.message}finally{this.lock(false)}
   },
+  showFailure(t){this.result=null;this.parent='';this.failureTurn=t;this.pane='report';this.tail();this.$nextTick(()=>{if(this.$refs.paper)this.$refs.paper.scrollTop=0})},
   async show(id){
+    this.failureTurn=null
     const d=await this.request('/tables/sessions/'+this.sid+'/results/'+id)
     this.parent=id;this.result=d;this.branch=0;
     if(d.records[d.main-1].report.task==='explore'){this.deep=true;if(!this.versions.length)this.meaning=d.records[d.main-1].report.confirmed||''}
@@ -194,7 +219,7 @@ const ChatStudio={
   async open(id){if(this.busy||this.pause)return;this.lock(true);this.error=''
     try{this.track(id);await this.show(id)}catch(e){this.error=e.message}finally{this.lock(false)}},
   async follow(id){
-   this.job=id;this.track(id)
+   this.failureTurn=null;this.job=id;this.track(id)
    while(!this.closed){
     const run=await this.request('/runs/'+id);this.state=run.status
     if(['queued','running'].includes(run.status)){await new Promise(r=>setTimeout(r,700));continue}
@@ -202,6 +227,9 @@ const ChatStudio={
     if(run.status==='needs_input'){this.pause=run;return}
     this.job='';this.pending=''
     if(run.status==='succeeded'){await this.show(id);this.question='';return}
+    if(run.failure_report||run.status==='failed'){
+      this.showFailure(this.turns.find(t=>t.id===id)||{id,question:this.question,failure_report:run.failure_report});return
+    }
     throw Error(run.error||'本轮分析已停止')
    }
   },
@@ -215,7 +243,7 @@ const ChatStudio={
     await this.follow(r.run_id)
    }catch(e){this.error=e.message}finally{this.lock(false)}
   },
-  async cancel(){try{await this.request('/runs/'+this.job+'/cancel',{});if(this.pause){this.pause=null;this.job='';this.pending='';this.lock(false);await this.refresh()}}catch(e){this.error=e.message}},
+  async cancel(){try{await this.request('/runs/'+this.job+'/cancel',{});if(this.pause){this.pause=null;this.job='';this.pending='';this.lock(false);await this.refresh();const t=this.turns.at(-1);if(t?.failure_report)this.showFailure(t)}}catch(e){this.error=e.message}},
   async remove(){if(!confirm('删除本表和本表的分析记录？已生成的分支数据会保留，但依赖本表的配方将无法重新计算或打包。'))return
    try{await this.request('/tables/sessions/'+this.sid,null,'DELETE');localStorage.removeItem('datapilot:definitions:'+this.sid);this.$emit('forget',this.sid)}catch(e){this.error=e.message}},
   download(){
@@ -232,7 +260,7 @@ template:`<section class="studio pilot" :class="'pane-'+pane">
 <div v-if="!turns.length&&!pending" class="intro"><span class="bot"><glyph name="ai"></glyph></span><h3>{{sid?'想从这份数据中了解什么？':'从一份表格开始'}}</h3>
 <p>{{sid?'输入问题，或选择下方的分析选项。':'拖入 CSV 或 Excel，副本保存在本机。'}}</p>
 <button v-if="!sid" class="primary" :disabled="busy" @click="$root.$refs.file.click()">{{busy?'正在读取…':'选择表格'}}</button></div>
-<button class="turn" v-for="t in turns" :key="t.id" :class="{picked:t.id===parent}" :disabled="busy||!!pause||t.status!=='succeeded'" @click="open(t.id)">{{t.question}}<small>{{t.id===parent?'当前报告':t.status==='succeeded'?'查看报告 ↗':eventLabels[t.status]||t.status}}</small></button>
+<button class="turn" v-for="t in turns" :key="t.id" :class="{picked:t.id===parent}" :disabled="busy||!!pause||(!t.failure_report&&!['succeeded','failed'].includes(t.status))" @click="(t.failure_report||t.status==='failed')?showFailure(t):open(t.id)">{{t.question}}<small>{{t.id===parent?'当前报告':t.status==='succeeded'?'查看报告 ↗':(t.failure_report||t.status==='failed')?'查看未完成报告 ↗':eventLabels[t.status]||t.status}}</small></button>
 <button v-for="t in recoverable" :disabled="busy||!!pause" @click="retry(t)">{{t.checkpoint?'恢复实验':'重新运行'}} · {{t.question.slice(0,18)}}</button>
 <p v-if="pending&&turns.at(-1)?.id!==job" class="turn">{{pending}}</p>
 <ol aria-live="polite"><li v-for="p in progress"><b>{{p.label}}</b> {{p.detail}}</li></ol>
@@ -268,14 +296,21 @@ template:`<section class="studio pilot" :class="'pane-'+pane">
 <section class="paper"><div class="slot-head"><strong>分析报告</strong><button @click="pane='chat'">返回对话</button><div v-if="result" class="actions"><button :disabled="saving||busy" @click="save">保存报告</button><button @click="download">导出 JSON</button></div></div>
 <div class="paper-scroll" ref="paper">
 <branch-editor v-if="sid" :key="sid" :sid="sid" :request="request" :question="question" :local="local" :run="parent" :disabled="busy||!!pause"></branch-editor>
-<div v-if="!report" class="waiting"><svg width="84" height="62" viewBox="0 0 84 62"><path d="M10 55V39M30 55V24M50 55V33M70 55V9" stroke="#63b7ac" stroke-width="10" stroke-linecap="round"/></svg>
+<failure-report v-if="failureTurn" :turn="failureTurn"></failure-report>
+<div v-else-if="!report" class="waiting"><svg width="84" height="62" viewBox="0 0 84 62"><path d="M10 55V39M30 55V24M50 55V33M70 55V9" stroke="#63b7ac" stroke-width="10" stroke-linecap="round"/></svg>
 <h2>{{pause?'等待补充信息':busy?'正在处理数据':'暂无分析报告'}}</h2><p>分析完成后可查看指标、图表和证据。</p></div>
 <template v-else>
 <details v-if="result.verification?.coverage?.length">
 <summary>分析条件与证据</summary>
 <p v-for="(item, idx) in result.verification.coverage" :key="idx">{{item.goal}} · {{item.ref ? '结果 #' + item.ref : '未验证'}} — {{item.basis}}</p>
 </details>
-<p role="alert" v-if="result.verification?.partial">{{result.method}}</p>
+<div role="status" v-if="result.verification?.partial"><strong>部分完成</strong>
+<template v-for="goal in result.verification.goals"><p v-if="goal.state==='supported'">已核验 · {{goal.objective}}<br>{{goal.basis}}</p></template>
+<p v-if="!result.verification.issues?.length">{{result.method}}</p>
+<section class="gap-detail" v-for="item in result.verification.issues" :key="item.goal">
+ <b>{{item.goal}}</b><p>{{item.reason}}</p><p>下一步 · {{item.next_step}}</p>
+</section>
+<ul v-if="!result.verification.issues?.length"><li v-for="gap in result.verification.gaps" :key="gap">尚未核验 · {{gap}}</li></ul></div>
 <p v-if="pinned">已保存 · {{pinned}}</p>
 <div class="actions" v-if="result.records.length>1"><button v-for="(rec,i) in result.records" :class="{primary:i===idx}" @click="select(i)">{{labels[rec.report.task]||rec.report.task}}</button></div>
 <h2>{{labels[report.task]||report.task}} {{report.metric||''}}</h2>

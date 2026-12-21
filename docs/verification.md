@@ -4,9 +4,9 @@
 
 本测试只使用 Chen, D. (2012). [Online Retail II](https://doi.org/10.24432/C5CG6D). UCI Machine Learning Repository，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。仓库仅提供测试脚本和汇总结果。下载的文件缓存在 `.cache/uci-check/`，不随仓库发布。
 
-## 运行
+## 本地验证
 
-先按[首页](../README.md)安装，再在项目根目录运行以下命令。首次运行需要联网，后续复用已校验的 ZIP。全量导入需要数分钟，请预留临时磁盘空间。
+按[安装说明](../README.md#快速开始)准备环境后，在项目根目录执行以下命令。以下示例使用 `start.cmd` 创建的虚拟环境。若已激活其他环境，请将解释器路径替换为 `python`。首次运行需要联网，后续复用已校验的 ZIP。全量导入需要数分钟，请预留临时磁盘空间。
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r tests/requirements-dev.txt

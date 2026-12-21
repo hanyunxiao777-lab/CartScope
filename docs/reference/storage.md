@@ -2,7 +2,7 @@
 
 ## 启动
 
-在项目根目录 config.ini 的 [database] 中只改一个开关，保存后重启 API 和独立 worker。start.cmd 和 python run.py 保持原用法。模型模式独立配置。
+在项目根目录 config.ini 的 [database] 中只改一个开关，保存后重启 API 和独立 worker。模型模式独立配置。
 
 ~~~ini
 [database]
@@ -17,9 +17,9 @@ filename = datapilot.db
 
 开关只选择存储，**不会自动复制、合并或同步历史**。两种模式的数据分别保留。外部模式下，SQL 分析快照和 LangGraph 工作文件仍可使用本机临时 SQLite 文件，系统表不会写回本地 SQLite。
 
-外部模式需要准备两个空白专用库，允许建表、建索引及读写。MySQL 建议使用 utf8mb4_bin 排序规则，保留大小写不同的客户编号。按 [配置模板](../../config.example.ini) 填写两个连接。密码放入 password_env 指定的环境变量，默认 DATAPILOT_MYSQL_PASSWORD 和 DATAPILOT_POSTGRESQL_PASSWORD。禁止指向只用于读取的生产数据源。旧版单库 MySQL 或 PostgreSQL 不能直接作为分库目标。
+外部模式需要准备两个空白专用库，允许建表、建索引及读写。MySQL 建议使用 utf8mb4_bin 排序规则，保留大小写不同的客户编号。按 [配置模板](../../config.example.ini) 填写两个连接。密码放入 password_env 指定的环境变量，默认 DATAPILOT_MYSQL_PASSWORD 和 DATAPILOT_POSTGRESQL_PASSWORD。禁止指向只用于读取的生产数据源。
 
-[配置解析](../../src/backend/config.py) 和 [存储路由](../../src/backend/store.py) 在启动时检查连接与工作区。两库使用相同的工作区 ID 和 ready-v1 状态。连接失败、版本错配、只接上一半或迁移中断均应先恢复原配对，应用不会自动改写另一种存储。GET /health/ready 的 database 表示分析库，business_database 表示业务库。
+[配置解析](../../src/backend/config.py) 和 [存储路由](../../src/backend/store.py) 在启动时检查连接与工作区。两库使用相同的工作区 ID 和 ready-v1 状态。连接失败、版本错配、仅有一个数据库可用或迁移中断均应先恢复原配对，应用不会自动改写另一种存储。GET /health/ready 的 database 表示分析库，business_database 表示业务库。
 
 ## 数据归属
 

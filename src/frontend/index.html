@@ -128,6 +128,7 @@
 <button class="ref" :class="{chosen:parent===t.id}" @click="selectTurn(t.id)" :disabled="busy||!!pause">
 <glyph name="file"></glyph>第 {{i+1}} 轮报告 <span>{{parent===t.id?'正在查看':'查看报告'}}</span><glyph name="right"></glyph></button>
 </template>
+<button v-else-if="t.failure_report||t.status==='failed'" class="ref" :disabled="busy||!!pause" @click="showFailure(t)">查看未完成报告 ↗</button>
 <p v-else>{{t.error||({cancelled:'已取消',interrupted:'已中断',needs_input:'等待确认',running:'执行中',queued:'排队中'})[t.status]}}</p>
 </div>
 <div class="live" v-if="tracking||pause" role="status">
@@ -158,6 +159,7 @@
 <button v-else @click="browse">已保存 · {{saved.length}}</button></div>
 <div class="paper-scroll" ref="paper">
 <div v-if="pendingReport" class="report-wait"><span class="loader"></span>正在读取报告…</div>
+<failure-report v-else-if="failureTurn" :turn="failureTurn"></failure-report>
 <div v-else-if="!out" class="blank-sheet">
 <svg width="156" height="116" viewBox="0 0 156 116" aria-hidden="true">
 <rect x="24" y="19" width="102" height="81" rx="10" fill="#e5eaff" transform="rotate(-10 75 60)"/>

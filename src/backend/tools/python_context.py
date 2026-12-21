@@ -52,7 +52,7 @@ def describe(work):
         "input_rows": len(df),
         "dtype": "float | None",
         "imports_only": ALLOWED_MODULES,
-        "output": "result 为扁平字典，1至80个指标，键为1至64字符，值为有限数字。剔除 NaN 和无穷，勿返回 Series、数组、嵌套对象。例 result={'mean':float(df.iloc[:,0].mean())}",
+        "output": "result 可为指标字典、嵌套分组字典、Series、数值 DataFrame（分组名作索引）、数组或数值标量。展开后限 1 至 80 项，名称最多64字符。只返回有限数值汇总，勿返回原始行。例 result={'mean':float(df.iloc[:,0].mean())}",
 
         "layout": ["id", "name", "valid", "missing", "missing_rate"],
         "fields": fields,
